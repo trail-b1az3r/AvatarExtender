@@ -1,9 +1,7 @@
 name: Build AvatarExtender
 on:
   push:
-    paths: [avatar-extender/**, .github/workflows/avatar-extender.yml]
   pull_request:
-    paths: [avatar-extender/**, .github/workflows/avatar-extender.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,12 +11,9 @@ concurrency:
 jobs:
   qmod:
     runs-on: ubuntu-latest
-    defaults:
-      run: { working-directory: avatar-extender }
     steps:
       - uses: actions/checkout@v7
       - name: Install qpm
-        working-directory: .
         run: |
           curl -fsSL -o qpm.zip https://github.com/QuestPackageManager/QPM.CLI/releases/download/v1.5.12/qpm-linux-x64.zip
           echo "82850f5b325f5249cec15f5816511adcbc11610f19200ccbe88760596897ebd2  qpm.zip" | sha256sum -c
@@ -40,7 +35,7 @@ jobs:
         id: mod
         continue-on-error: true
         with:
-          path: avatar-extender/AvatarExtender-b${{ github.run_number }}.qmod
+          path: AvatarExtender-b${{ github.run_number }}.qmod
           archive: false
           if-no-files-found: error
           retention-days: 3

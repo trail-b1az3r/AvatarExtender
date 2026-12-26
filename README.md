@@ -1,6 +1,6 @@
 # AvatarExtender
 
-A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, which has to be installed. It was called DynamicBones before. If DynamicBones is still installed, AvatarExtender switches it off, but you can remove it.
+A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, which has to be installed. It was called DynamicBones before, and it was part of [HighSaber](https://github.com/trail-b1az3r/high-saber) until December 2026, where its history starts. If DynamicBones is still installed, AvatarExtender switches it off, but you can remove it.
 
 ## What it does
 
@@ -27,3 +27,7 @@ A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, wh
 `build.sh` builds `AvatarExtender-b<BUILD>.qmod`, where `BUILD` is the build's number. CI gives each build its run number, so its downloads are AvatarExtender-b1, -b2 and so on.
 
 `test/run.sh some.avatar` tests the parts that don't need the game, such as the swinging and the jiggle. It also says what is set up in an avatar. Nothing in `src/main.cpp`, the part that talks to the game, can be tested without a headset.
+
+## License
+
+[LGPL 3.0](LICENSE.md).
