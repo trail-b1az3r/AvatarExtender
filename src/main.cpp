@@ -187,7 +187,18 @@ namespace AvatarExtender {
     }
 
     static std::optional<Body> MakeBody(Physics const& physics, UnityEngine::Transform* root, UnityEngine::Animator* animator) {
-        if (!animator || !animator->get_isHuman()) return std::nullopt;
+        if (!animator || !animator->get_isHuman()) {
+            // Without a humanoid skeleton: the Head object that CustomAvatars puts at the player's head, so replays still move the avatar
+            int const count = root->get_childCount();
+            for (int i = 0; i < count; i++) {
+                auto child = root->GetChild(i);
+                if (!child) continue;
+                std::string name = child->get_name();
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+                if (name == "head") { Body body; body.head = child.ptr(); return body; }
+            }
+            return std::nullopt;
+        }
         std::unordered_map<std::string, int> joints;
         for (size_t i = 0; i < physics.joints.size(); i++) joints.emplace(KeyOf(physics.joints[i].path), int(i));
         auto bone = [&](int which) -> std::pair<UnityEngine::Transform*, int> {

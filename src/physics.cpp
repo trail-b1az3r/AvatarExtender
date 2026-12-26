@@ -67,7 +67,20 @@ namespace AvatarExtender {
                 std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) { return std::tolower(c); });
                 auto const found = places.find(entry.fields[1].second["asset"]["m_PathID"].whole);
                 if (path == "assets/_customavatar.prefab" && found != places.end()) top = found->second;
+                // Some exporters keep it in a folder of its own
+                else if (!top && path.ends_with("/_customavatar.prefab") && found != places.end()) top = found->second;
             }
+        // Or else the topmost object called _CustomAvatar, or, in a bundle that holds one avatar only, its one topmost object
+        if (!top) {
+            std::vector<int64_t> tops;
+            for (auto const& [id, node] : nodes) if (!nodes.contains(node.parent)) tops.push_back(id);
+            for (int64_t const id : tops) {
+                std::string low = name(id);
+                std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return std::tolower(c); });
+                if (low == "_customavatar" || low == "customavatar") { top = id; break; }
+            }
+            if (!top && tops.size() == 1) top = tops[0];
+        }
         if (!top) throw std::runtime_error("the avatar isn't where it should be in the bundle");
         physics.root = name(top);
 
@@ -169,7 +182,9 @@ namespace AvatarExtender {
         std::string low = name;
         std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return std::tolower(c); });
         if (low.find("button") != std::string::npos || low.ends_with("_end") || low.ends_with(".end")) return false;
-        for (char const* word : {"breast", "bust", "boob", "oppai", "chichi", "butt", "glute", "buttock"}) if (low.find(word) != std::string::npos) return true;
+        // Japanese rigs may name them おっぱい, 乳 (breast) or 尻 (bottom), but 尻尾 is a tail
+        if (low.find("\u5c3b\u5c3e") != std::string::npos) return false;
+        for (char const* word : {"breast", "bust", "boob", "oppai", "chichi", "butt", "glute", "buttock", "\u304a\u3063\u3071\u3044", "\u4e73", "\u5c3b"}) if (low.find(word) != std::string::npos) return true;
         return false;
     }
 

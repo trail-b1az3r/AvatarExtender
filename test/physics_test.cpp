@@ -77,6 +77,10 @@ int main(int count, char** given) {
         uint8_t const wrong[] = {0x0F, 9, 0, 1};
         try { UnpackLz4(wrong, 4, 30); } catch (std::exception const&) { thrown = true; }
         CHECK(thrown);
+        // "hello" as one deflate block that is stored as it is, as a zip can have it
+        uint8_t const block[] = {0x01, 5, 0, 0xFA, 0xFF, 'h', 'e', 'l', 'l', 'o'};
+        auto const inflated = [&] { try { return Inflate(block, sizeof block, 5); } catch (std::exception const&) { return std::vector<uint8_t>{}; } }();
+        CHECK(inflated.size() == 5 && !std::memcmp(inflated.data(), "hello", 5));
     }
     {
         Curve const line{{{0, 0, 1, 1}, {1, 1, 1, 1}}}, step{{{0, .2f, 0, INFINITY}, {1, 1, INFINITY, 0}}};
@@ -181,6 +185,7 @@ int main(int count, char** given) {
         Physics physics;
         physics.joints = {{{}, "Root", -1, {}, {}, 1}, {{{0, "Chest"}}, "Chest", 0, {0, 1.3f, 0}, {}, 1}, {{{0, "Chest"}, {0, "Breast_L"}}, "Breast_L", 1, {-.06f, 0, .08f}, {}, 1}};
         CHECK(Jiggles("BreastUpper2_L") && Jiggles("Butt_R") && !Jiggles("Hips") && !Jiggles("Button") && !Jiggles("BreastUpper2_L_end"));
+        CHECK(Jiggles("\u5de6\u4e73") && Jiggles("\u304a\u3063\u3071\u3044_R") && Jiggles("\u5c3b_L") && !Jiggles("\u5c3b\u5c3e1"));
         AddJiggle(physics, 1);
         CHECK(physics.rows.size() == 1 && physics.rows[0].holder.back().name == "Chest" && physics.rows[0].tips.size() == 1);
         AddJiggle(physics, 1);

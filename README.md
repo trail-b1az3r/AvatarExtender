@@ -11,6 +11,10 @@ A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, wh
   - Not supported: switching off at a distance, and scripts that animations change while playing.
 - **Jiggle:** bones for breasts and bottoms (names with breast, bust, boob, oppai, butt or glute in them) that the maker didn't give Dynamic Bone get springy settings of their own, so they lag behind, bounce and settle.
 
+## Which avatars
+
+Any avatar made for CustomAvatars works: `.avatar` bundles, and `.qavatar` files, which are zips around a bundle, as the CustomAvatars mod on Quest keeps them. The avatar is found where the CustomAvatars SDK puts it in the bundle (`Assets/_CustomAvatar.prefab`), in another folder, or as the bundle's topmost `_CustomAvatar` object. Avatars without a humanoid skeleton still stand where the player was in replays, by the `Head` object that CustomAvatars moves. Bones for jiggle are also found by Japanese names (おっぱい, 乳, 尻, but not 尻尾, a tail). VRM files aren't Unity bundles and are left alone.
+
 ## Settings
 
 `settings.txt` in the mod's folder (`ModData/com.beatgames.beatsaber/Mods/avatarextender/`) is written the first time the game starts with the mod. Changes count once the avatar is put on again, or the game starts again.

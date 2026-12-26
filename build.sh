@@ -5,7 +5,8 @@ cd "$(dirname "$0")"
 
 [ -d extern/includes ] || qpm restore
 # qpm only writes it while restoring
-version=$(sed -n 's/^  "version": "\(.*\)",/\1/p' qpm.json)
+# The mod's own version, under "info", not the version of qpm.json's format above it
+version=$(sed -n 's/^    "version": "\(.*\)",/\1/p' qpm.json | head -n 1)
 sed -i "s/^set(MOD_VERSION .*/set(MOD_VERSION \"${version:?}\")/" qpm_defines.cmake
 if [ -f ndkpath.txt ]; then ANDROID_NDK_HOME=$(cat ndkpath.txt); export ANDROID_NDK_HOME; fi
 : "${ANDROID_NDK_HOME:?Set it to the folder of the Android NDK, or run: qpm ndk resolve -d}"

@@ -171,13 +171,57 @@ namespace AvatarExtender {
         }
     }
 
+    static bool IsBundle(std::vector<uint8_t> const& bytes) { return bytes.size() >= 8 && !std::memcmp(bytes.data(), "UnityFS", 8); }
+
+    /// The bundle inside of a zip, as the CustomAvatars mod on Quest keeps its avatars (.qavatar): the first file in it that is one
+    static std::vector<uint8_t> FromZip(std::vector<uint8_t> const& zip) {
+        auto le16 = [&](size_t at) { if (at + 2 > zip.size()) Damaged(); return uint32_t(zip[at]) | uint32_t(zip[at + 1]) << 8; };
+        auto le32 = [&](size_t at) { if (at + 4 > zip.size()) Damaged(); return le16(at) | le16(at + 2) << 16; };
+        // The end of the list of files is in the last 64 KB
+        size_t end = std::string::npos;
+        for (size_t at = zip.size() >= 22 ? zip.size() - 22 : 0; zip.size() >= 22; at--) {
+            if (le32(at) == 0x06054b50) { end = at; break; }
+            if (at == 0 || zip.size() - at > 0xFFFF + 22) break;
+        }
+        if (end == std::string::npos) throw std::runtime_error("the zip is damaged");
+        uint32_t const files = le16(end + 10);
+        size_t at = le32(end + 16);
+        for (uint32_t i = 0; i < files; i++) {
+            if (le32(at) != 0x02014b50) throw std::runtime_error("the zip is damaged");
+            uint32_t const method = le16(at + 10), packed = le32(at + 20), size = le32(at + 24), named = le16(at + 28), extra = le16(at + 30), note = le16(at + 32), local = le32(at + 42);
+            if (at + 46 + named > zip.size()) Damaged();
+            std::string name(reinterpret_cast<char const*>(zip.data() + at + 46), named);
+            at += 46 + named + extra + note;
+            std::string low = name;
+            std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return std::tolower(c); });
+            bool skip = low.empty() || low.back() == '/';
+            for (char const* other : {".json", ".png", ".jpg", ".jpeg", ".txt", ".so"}) skip = skip || low.ends_with(other);
+            if (skip || size < 64 || size > size_t(512) << 20) continue;
+            if (le32(local) != 0x04034b50) continue;
+            size_t const data = local + 30 + le16(local + 26) + le16(local + 28);
+            if (data > zip.size() || packed > zip.size() - data) continue;
+            std::vector<uint8_t> inside;
+            if (method == 0) inside.assign(zip.begin() + data, zip.begin() + data + packed);
+            else if (method == 8) {
+                try { inside = Inflate(zip.data() + data, packed, size); } catch (std::exception const&) { continue; }
+            } else continue;
+            if (IsBundle(inside)) return inside;
+        }
+        throw std::runtime_error("there is no Unity bundle in this zip");
+    }
+
     std::map<int64_t, Object> ReadBundle(fs::path const& path, std::vector<int32_t> const& kinds) {
         std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in) throw std::runtime_error("the file can't be opened");
         std::vector<uint8_t> bytes(static_cast<size_t>(std::max<std::streamoff>(0, in.tellg())));
         in.seekg(0);
         if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) throw std::runtime_error("the file can't be read");
+        // .qavatar: a zip around the bundle
+        if (bytes.size() >= 4 && bytes[0] == 'P' && bytes[1] == 'K') bytes = FromZip(bytes);
+        return ReadBundle(std::move(bytes), kinds);
+    }
 
+    std::map<int64_t, Object> ReadBundle(std::vector<uint8_t> bytes, std::vector<int32_t> const& kinds) {
         Bytes head{bytes.data(), bytes.size(), 0, true};
         if (bytes.size() < 64 || head.Word() != "UnityFS") throw std::runtime_error("this isn't a Unity bundle");
         uint32_t const version = head.Get<uint32_t>();

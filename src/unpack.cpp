@@ -2,6 +2,8 @@
 #include <array>
 #include <stdexcept>
 
+#include <zlib.h>
+
 #include "bundle.hpp"
 
 namespace AvatarExtender {
@@ -134,5 +136,18 @@ namespace AvatarExtender {
         Lzma work{from, packed, std::vector<uint8_t>(size)};
         work.Run();
         return std::move(work.to);
+    }
+
+    std::vector<uint8_t> Inflate(uint8_t const* from, size_t packed, size_t size) {
+        std::vector<uint8_t> to(size);
+        z_stream stream{};
+        if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) Damaged();
+        stream.next_in = const_cast<Bytef*>(from); stream.avail_in = static_cast<uInt>(packed);
+        stream.next_out = to.data(); stream.avail_out = static_cast<uInt>(size);
+        int const got = inflate(&stream, Z_FINISH);
+        size_t const out = stream.total_out;
+        inflateEnd(&stream);
+        if (got != Z_STREAM_END || out != size) Damaged();
+        return to;
     }
 }

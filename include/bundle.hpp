@@ -25,8 +25,12 @@ namespace AvatarExtender {
     struct Object { int32_t kind; Value value; };
 
     /// The objects of the kinds asked for (Unity's class numbers), by their number. Throws std::runtime_error when the file isn't a bundle or is damaged.
+    /// The file can also be a zip with a bundle in it, as .qavatar files of the CustomAvatars mod on Quest are.
     std::map<int64_t, Object> ReadBundle(std::filesystem::path const& file, std::vector<int32_t> const& kinds);
+    std::map<int64_t, Object> ReadBundle(std::vector<uint8_t> bytes, std::vector<int32_t> const& kinds);
 
     std::vector<uint8_t> UnpackLz4(uint8_t const* from, size_t packed, size_t size);
     std::vector<uint8_t> UnpackLzma(uint8_t const* from, size_t packed, size_t size);
+    /// Deflate without a header, as zips have it
+    std::vector<uint8_t> Inflate(uint8_t const* from, size_t packed, size_t size);
 }

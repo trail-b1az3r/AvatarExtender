@@ -41,7 +41,7 @@ add_library(
 # add include dir as include dir
 target_include_directories(${COMPILE_ID} PRIVATE ${INCLUDE_DIR})
 
-target_link_libraries(${COMPILE_ID} PRIVATE -llog)
+target_link_libraries(${COMPILE_ID} PRIVATE -llog -lz)
 target_link_options(${COMPILE_ID} PRIVATE -Wl,--exclude-libs,ALL)
 
 # add extern stuff like libs and other includes
