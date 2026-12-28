@@ -1,6 +1,6 @@
 # AvatarExtender
 
-A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, which has to be installed. It was called DynamicBones before, and it was part of [HighSaber](https://github.com/trail-b1az3r/high-saber) until December 2026, where its history starts. If DynamicBones is still installed, AvatarExtender switches it off, but you can remove it.
+A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, which has to be installed. 
 
 ## What it does
 
