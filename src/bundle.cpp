@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -104,7 +105,13 @@ namespace AvatarExtender {
         return found == all.end() ? std::pair<char, int>{0, 0} : found->second;
     }
 
-    static Value Read(Node const& node, Bytes& file) {
+    /// Parts of a mesh that nobody here needs, and that would take a lot of memory as Values
+    static bool Unneeded(std::string const& name) {
+        return name == "m_CompressedMesh" || name == "m_BakedConvexCollisionMesh" || name == "m_BakedTriangleCollisionMesh" || name == "m_VariableBoneCountWeights";
+    }
+
+    /// mesh: whether long rows of bytes are kept. keep: false to go past something without keeping any of it.
+    static Value Read(Node const& node, Bytes& file, bool mesh = false, bool keep = true) {
         Value value;
         value.known = true;
         auto list = [&](Node const& array) {
@@ -112,9 +119,19 @@ namespace AvatarExtender {
             uint32_t const count = file.Count();
             Node const& item = array.below[1];
             auto const [sort, bytes] = Plain(item.type);
+            // Weights of corners in older bundles, four parts and four bones for each, and corners of blend shapes: three directions and a number
+            if (size_t const wide = item.type == "BoneWeights4" && item.below.size() == 8 ? 32 : item.type == "BlendShapeVertex" && item.below.size() == 4 ? 40 : 0) {
+                auto const* from = file.Take(uint64_t(count) * wide);
+                if (mesh && keep) value.raw.assign(from, from + size_t(count) * wide);
+                if (array.align) file.Align();
+                return;
+            }
             // Long rows of numbers are meshes and such
-            if (sort && !(item.align && bytes < 4) && count > 4096) file.Take(uint64_t(count) * bytes);
-            else for (uint32_t i = 0; i < count; i++) value.items.push_back(Read(item, file));
+            if (sort && !(item.align && bytes < 4) && (!keep || count > 4096 || (mesh && bytes == 1))) {
+                auto const* from = file.Take(uint64_t(count) * bytes);
+                if (mesh && keep && bytes == 1) value.raw.assign(from, from + count);
+            }
+            else for (uint32_t i = 0; i < count; i++) { auto one = Read(item, file, mesh, keep); if (keep) value.items.push_back(std::move(one)); }
             if (array.align) file.Align();
         };
         if (auto const [sort, bytes] = Plain(node.type); sort) {
@@ -128,10 +145,18 @@ namespace AvatarExtender {
             uint32_t const count = file.Count();
             value.text.assign(reinterpret_cast<char const*>(file.Take(count)), count);
             file.Align();
-        } else if (node.type == "TypelessData") file.Take(file.Count());
+        } else if (node.type == "TypelessData") {
+            uint32_t const count = file.Count();
+            auto const* from = file.Take(count);
+            if (mesh && keep) value.raw.assign(from, from + count);
+        }
         else if (node.below.size() == 1 && node.below[0].type == "Array") list(node.below[0]);
         else if (node.type == "Array") list(node);
-        else for (auto const& child : node.below) value.fields.emplace_back(child.name, Read(child, file));
+        else for (auto const& child : node.below) {
+            bool const kept = keep && !(mesh && Unneeded(child.name));
+            auto one = Read(child, file, mesh, kept);
+            if (kept) value.fields.emplace_back(child.name, std::move(one));
+        }
         if (node.align) file.Align();
         return value;
     }
@@ -167,7 +192,7 @@ namespace AvatarExtender {
             if (std::find(kinds.begin(), kinds.end(), types[type].kind) == kinds.end()) continue;
             if (start > bytes.size() || at > bytes.size() - start || size > bytes.size() - start - at) Damaged();
             Bytes own{bytes.data() + start + at, size};
-            objects.insert_or_assign(id, Object{types[type].kind, Read(types[type].tree, own)});
+            objects.insert_or_assign(id, Object{types[type].kind, Read(types[type].tree, own, types[type].kind == MeshKind)});
         }
     }
 
@@ -250,23 +275,46 @@ namespace AvatarExtender {
 
         std::map<int64_t, Object> objects;
         size_t const first = head.at;
+        // One that was opened already is often needed again: the whole bundle can be one block
+        size_t opened = std::string::npos;
+        std::vector<uint8_t> open;
+        auto cut = [&](uint64_t start, uint64_t size) {
+            if (size > size_t(512) << 20) throw std::runtime_error("the bundle is too large");
+            std::vector<uint8_t> own;
+            own.reserve(size);
+            head.at = first;
+            uint64_t at = 0;
+            for (size_t i = 0; i < blocks.size(); i++) {
+                auto const& block = blocks[i];
+                auto const* data = head.Take(block.packed);
+                uint64_t const from = std::max(at, start), to = std::min(at + block.size, start + size);
+                // Only the blocks this part is in
+                if (from < to) {
+                    if (opened != i) { open = Unpack(data, block.packed, block.size, block.kind); opened = i; }
+                    own.insert(own.end(), open.begin() + (from - at), open.begin() + (to - at));
+                }
+                at += block.size;
+            }
+            if (own.size() != size) Damaged();
+            return own;
+        };
         for (auto const& part : parts) {
             // Pictures and sounds are kept beside
             if (part.name.ends_with(".resS") || part.name.ends_with(".resource")) continue;
-            if (part.size > size_t(512) << 20) throw std::runtime_error("the bundle is too large");
-            std::vector<uint8_t> own;
-            own.reserve(part.size);
-            head.at = first;
-            uint64_t at = 0;
-            for (auto const& block : blocks) {
-                auto const* data = head.Take(block.packed);
-                uint64_t const from = std::max(at, part.at), to = std::min(at + block.size, part.at + part.size);
-                // Only the blocks this part is in
-                if (from < to) { auto const open = Unpack(data, block.packed, block.size, block.kind); own.insert(own.end(), open.begin() + (from - at), open.begin() + (to - at)); }
-                at += block.size;
-            }
-            if (own.size() != part.size) Damaged();
-            ReadObjects(own, kinds, objects);
+            ReadObjects(cut(part.at, part.size), kinds, objects);
+        }
+        // Corners of meshes can be kept there too
+        for (auto& [id, object] : objects) {
+            if (object.kind != MeshKind) continue;
+            // Its formats had other numbers in older versions
+            Value year; year.known = true; year.whole = std::atoi(unity.c_str());
+            object.value.fields.emplace_back("unity", std::move(year));
+            auto const& stream = object.value["m_StreamData"];
+            std::string const path = stream["path"].text;
+            if (path.empty()) continue;
+            uint64_t const offset = uint64_t(stream["offset"].whole), size = uint64_t(stream["size"].whole);
+            for (auto const& part : parts) if (part.name == path.substr(path.find_last_of('/') + 1) && offset <= part.size && size <= part.size - offset)
+                for (auto& [name, data] : object.value.fields) if (name == "m_VertexData") for (auto& [inner, bytes_] : data.fields) if (inner == "m_DataSize") bytes_.raw = cut(part.at + offset, size);
         }
         return objects;
     }

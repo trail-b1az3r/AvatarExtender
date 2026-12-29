@@ -1,6 +1,7 @@
 #pragma once
 // What the maker of an avatar set up with Dynamic Bone: which bones swing, how, and what they bump into. Works without the game.
 #include <filesystem>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -37,17 +38,22 @@ namespace AvatarExtender {
     /// One object of the avatar as its maker left it, inside of the one above. The topmost is first, and each comes after the one above it.
     struct Joint { Path path; std::string name; int parent; Vec position; Quat rotation; float scale; };
 
+    struct Figure;
+
     struct Physics {
         std::string root;
         std::vector<Row> rows;
         std::vector<Collider> colliders;
         std::vector<Joint> joints;
+        /// The human in it, when it was asked for and there is one
+        std::shared_ptr<Figure const> figure;
         /// How many of the rows the maker set up. The rest were added by AddJiggle.
         size_t made = 0;
     };
 
     /// Throws std::runtime_error when the file can't be read. Rows are empty when the avatar has no Dynamic Bone.
-    Physics ReadPhysics(std::filesystem::path const& avatar);
+    /// human: also reads the meshes and the skeleton, for hands that hold sabers and for the size of the body. A human that can't be read isn't an error.
+    Physics ReadPhysics(std::filesystem::path const& avatar, bool human = false);
 
     /// Whether a bone is one of those that jiggle: breasts and the bottom
     bool Jiggles(std::string const& name);

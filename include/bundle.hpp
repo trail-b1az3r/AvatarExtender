@@ -1,5 +1,5 @@
 #pragma once
-// Reads Unity asset bundles by the type trees they bring: enough for the objects and scripts of an avatar. Pictures and meshes are passed over.
+// Reads Unity asset bundles by the type trees they bring: enough for the objects, scripts and meshes of an avatar. Pictures are passed over.
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -15,6 +15,8 @@ namespace AvatarExtender {
         std::string text;
         std::vector<std::pair<std::string, Value>> fields;
         std::vector<Value> items;
+        /// Of meshes only: long rows of bytes as they are, such as corners and triangles
+        std::vector<uint8_t> raw;
 
         Value const& operator[](char const* name) const;
         bool Has(char const* name) const;
@@ -23,6 +25,8 @@ namespace AvatarExtender {
     };
 
     struct Object { int32_t kind; Value value; };
+    /// Unity's class number of a mesh. When asked for, its corners are in m_VertexData.m_DataSize.raw, wherever the bundle keeps them, its triangles in m_IndexBuffer.raw, older weights in m_Skin.raw, corners of blend shapes in m_Shapes.vertices.raw, and the year of its Unity in unity.
+    constexpr int32_t MeshKind = 43;
 
     /// The objects of the kinds asked for (Unity's class numbers), by their number. Throws std::runtime_error when the file isn't a bundle or is damaged.
     /// The file can also be a zip with a bundle in it, as .qavatar files of the CustomAvatars mod on Quest are.
