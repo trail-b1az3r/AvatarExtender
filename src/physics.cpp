@@ -9,6 +9,7 @@
 #include <unordered_map>
 
 #include "bundle.hpp"
+#include "figure.hpp"
 
 namespace AvatarExtender {
     static float Clamp(float v) { return std::clamp(v, 0.f, 1.f); }
@@ -36,9 +37,11 @@ namespace AvatarExtender {
         return curve;
     }
 
-    Physics ReadPhysics(std::filesystem::path const& avatar) {
+    Physics ReadPhysics(std::filesystem::path const& avatar, bool human) {
         enum { GameObject = 1, Transform = 4, MonoBehaviour = 114, MonoScript = 115, AssetBundle = 142 };
-        auto const objects = ReadBundle(avatar, {GameObject, Transform, MonoBehaviour, MonoScript, AssetBundle});
+        std::vector<int32_t> kinds{GameObject, Transform, MonoBehaviour, MonoScript, AssetBundle};
+        if (human) kinds.insert(kinds.end(), FigureKinds.begin(), FigureKinds.end());
+        auto const objects = ReadBundle(avatar, kinds);
         // References to other files are nothing here
         auto at = [&](Value const& reference, int kind) -> Value const* {
             auto const found = reference["m_FileID"].whole == 0 ? objects.find(reference["m_PathID"].whole) : objects.end();
@@ -96,6 +99,7 @@ namespace AvatarExtender {
             return path;
         };
         // Everything, parents first, for the hands and for bones nobody set up
+        std::unordered_map<int64_t, int> numbers, owners;
         std::function<void(int64_t, int)> list = [&](int64_t id, int parent) {
             if (!nodes.contains(id) || physics.joints.size() > 20000) return;
             auto const& node = nodes.at(id);
@@ -103,9 +107,11 @@ namespace AvatarExtender {
             if (!path) return;
             int const here = int(physics.joints.size());
             physics.joints.push_back({std::move(*path), name(id), parent, parent < 0 ? Vec{} : node.position, parent < 0 ? Quat{} : node.rotation, parent < 0 ? 1.f : node.scale});
+            numbers[id] = here; owners[node.object] = here;
             for (int64_t const child : node.children) list(child, here);
         };
         list(top, -1);
+        if (human) physics.figure = ReadFigure(objects, physics.joints, nodes.at(top).scale, numbers, owners);
         auto turned = [&](int64_t id) { Quat q; for (int deep = 0; nodes.contains(id) && deep < 200; id = nodes.at(id).parent, deep++) q = nodes.at(id).rotation * q; return Unit(q); };
         auto script = [&](Value const& v) { auto const* found = at(v["m_Script"], MonoScript); return found ? (*found)["m_ClassName"].text : std::string(); };
 

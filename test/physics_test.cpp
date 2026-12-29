@@ -3,10 +3,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 
 #include "bundle.hpp"
 #include "hands.hpp"
 #include "physics.hpp"
+#include "settings.hpp"
 
 using namespace AvatarExtender;
 static int failed = 0;
@@ -34,37 +37,38 @@ static std::vector<Vec> Placed(Swing const& swing, Pose holder) {
 static bool Fine(Vec v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 
-/// The arm of an avatar by the names that most rigs use, for tests: the game knows them from the avatar's skeleton instead
-static Arm ArmByNames(std::vector<Joint> const& joints, char side) {
-    auto low = [](std::string s) { for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c))); return s; };
-    auto find = [&](std::vector<std::string> const& words) {
-        for (size_t i = 0; i < joints.size(); i++) {
-            auto const n = low(joints[i].name);
-            bool all = !n.ends_with("_end") && !n.ends_with("target");
-            for (auto const& w : words) all = all && n.find(w) != std::string::npos;
-            if (all) return int(i);
-        }
-        return -1;
-    };
-    std::string const s(1, side), word = side == 'l' ? "left " : "right ";
-    Arm arm;
-    arm.upper = find({word + "arm"}); arm.lower = find({word + "elbow"}); arm.hand = find({word + "wrist"});
-    char const* fingers[] = {"thumb", "index", "middle", "ring", "little"};
-    for (int f = 0; f < 5; f++) for (int k = 0; k < 3; k++) arm.fingers[f * 3 + k] = find({fingers[f], f ? std::to_string(k + 1) : std::to_string(k), "_" + s});
-    return arm;
-}
+static float Angle(Quat a, Quat b) { a = Unit(a); b = Unit(b); return 2 * std::acos(std::min(1.f, std::abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w))); }
 
-/// A right arm in a T-pose with a hand and five fingers: joints, and its arm
-static std::pair<std::vector<Joint>, Arm> TPose() {
-    std::vector<Joint> joints{{{}, "Root", -1, {}, {}, 1}};
-    auto add = [&](char const* name, int parent, Vec at) { joints.push_back({{}, name, parent, at, {}, 1}); return int(joints.size()) - 1; };
-    Arm arm;
-    arm.upper = add("UpperArm", 0, {.2f, 1.4f, 0}); arm.lower = add("LowerArm", arm.upper, {.28f, 0, 0}); arm.hand = add("Hand", arm.lower, {.26f, 0, 0});
-    // Thumb forward and a little down, the fingers out to the side, index in front
-    int t = add("Thumb1", arm.hand, {.025f, -.01f, .03f}); arm.fingers[0] = t; t = add("Thumb2", t, {.02f, 0, .025f}); arm.fingers[1] = t; arm.fingers[2] = add("Thumb3", t, {.02f, 0, .02f});
-    float const across[4] = {.03f, .01f, -.01f, -.03f};
-    for (int f = 1; f < 5; f++) { int a = add("F1", arm.hand, {.09f, 0, across[f - 1]}); arm.fingers[f * 3] = a; a = add("F2", a, {.035f, 0, 0}); arm.fingers[f * 3 + 1] = a; arm.fingers[f * 3 + 2] = add("F3", a, {.025f, 0, 0}); }
-    return {joints, arm};
+/// A human out of highsaber.txt, and the lines about it that say what HighSaber makes of it
+static std::pair<Figure, std::vector<std::vector<float>>> ReadHuman(char const* file) {
+    Figure figure;
+    std::vector<std::vector<float>> says;
+    std::ifstream in(file);
+    std::string line;
+    static char const* const names[] = {"hips", "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftHand", "rightHand", "leftToes", "rightToes"};
+    while (std::getline(in, line)) {
+        std::istringstream words(line);
+        std::string kind, name;
+        words >> kind;
+        if (kind == "node") words >> name;
+        std::vector<float> v;
+        for (float one; words >> one;) v.push_back(one);
+        if (kind == "node") {
+            int const i = int(figure.joints.size());
+            figure.joints.push_back({{}, name, int(v[0]), {v[1], v[2], v[3]}, Unit(Quat{v[4], v[5], v[6], v[7]}), 1});
+            for (int b = 0; b < HumanCount; b++) if (name == names[b]) figure.bones[b] = i;
+            // Only the knuckles: these hands are closed in the mesh, and have no finger bones to close
+            for (int k = 0; k < 2; k++) { if (name == (k ? "rightIndex" : "leftIndex")) figure.fingers[k][3] = i; if (name == (k ? "rightLittle" : "leftLittle")) figure.fingers[k][12] = i; }
+        } else if (kind == "mesh") {
+            Skin skin;
+            skin.bones = {int(v[0])}; skin.binds.emplace_back(); std::copy(v.begin() + 1, v.begin() + 13, skin.binds[0].begin());
+            figure.skins.push_back(std::move(skin));
+        } else if (kind == "point") {
+            auto& skin = figure.skins.back();
+            skin.points.push_back({v[0], v[1], v[2]}); skin.joints.push_back({}); skin.weights.push_back({1, 0, 0, 0});
+        } else { v.insert(v.begin(), kind == "grip" ? 0.f : kind == "eyes" ? 1.f : 2.f); says.push_back(std::move(v)); }
+    }
+    return {figure, says};
 }
 
 int main(int count, char** given) {
@@ -144,27 +148,89 @@ int main(int count, char** given) {
         CHECK(Apart(row, {}).size() == 1 && Apart(row, {}).at(0).bones.size() == 5 && Apart(row, {0, 1, 2, 3, 4}).empty());
     }
     {
-        // Hands: a T-pose right hand holds a saber that points out of the thumb's side of its fist, and the fingers close round the handle
-        auto [joints, arm] = TPose();
-        auto const standing = Standing(joints);
-        Grip const grip = GripOf(standing, arm, 1);
-        // Put the saber where the hand is now: the hand doesn't move, the saber does
-        Quat const saber = Unit(standing[arm.hand].rotation * Back(grip.turn));
-        Vec const wrist = standing[arm.hand].position, at = wrist - Rotate(saber, grip.middle - grip.reach), middle = at + Rotate(saber, grip.middle), blade = Rotate(saber, {0, 0, 1});
-        Vec const fromWrist = middle - wrist;
-        CHECK(blade.z > .85f);                     // across the palm, out of the thumb's side
-        CHECK(fromWrist.x > .04f && fromWrist.x < .12f); // below the knuckles, not at the wrist
-        CHECK(fromWrist.y < -.01f && fromWrist.y > -.06f); // off the palm, which faces down
-        auto const fist = Fist(joints, standing, arm, 1);
-        CHECK(fist.size() == 15);
-        // Where the fingertips go once closed: near the handle's line, not through it and not open
-        auto bent = joints; for (auto const& [i, turn] : fist) bent[i].rotation = turn;
-        auto const closed = Standing(bent);
-        for (int f = 1; f < 5; f++) {
-            Vec const tip = closed[arm.fingers[f * 3 + 2]].position + Rotate(closed[arm.fingers[f * 3 + 2]].rotation, {.02f, 0, 0}), off = tip - middle;
-            float const fromAxis = Length(off - blade * Dot(off, blade));
-            CHECK(fromAxis < .06f);
+        // The same hands and arms as HighSaber's replay viewer has for the same human and sabers
+        auto [figure, says] = ReadHuman(HUMAN);
+        CHECK(figure.joints.size() > 20 && figure.Measure());
+        int side = 0, poses = 0;
+        for (auto const& v : says) {
+            auto vec = [&](size_t i) { return Vec{v[i], v[i + 1], v[i + 2]}; };
+            auto quat = [&](size_t i) { return Quat{v[i], v[i + 1], v[i + 2], v[i + 3]}; };
+            if (v[0] == 0) {
+                auto const& arm = figure.arms[side++];
+                CHECK(arm.ready && arm.measured && Length(arm.grip - vec(1)) < 1e-4f && Angle(arm.turn, quat(4)) < 2e-3f && std::abs(arm.lengths[0] * arm.longer - v[8]) < 1e-3f);
+            } else if (v[0] == 1) CHECK(std::abs(figure.eyes - v[1]) < 1e-4f);
+            else {
+                int const k = int(v[1]);
+                Holding holding;
+                ArmAt const at{{vec(2), quat(5)}, Pose{vec(9), quat(12)}, vec(16), Around({0, 1, 0}, v[19]), v[20], v[21]};
+                ArmPose made;
+                for (int i = 0; i < 20; i++) made = holding.Move(figure, k, at, 1 / 72.f);
+                CHECK(Angle(made.upper, quat(25)) < .01f && Angle(made.lower, quat(32)) < .01f && Angle(made.hand, quat(39)) < .01f);
+                CHECK(Length(made.joint - vec(22)) < 2e-3f && Length(made.elbow - vec(29)) < 2e-3f && Length(made.wrist - vec(36)) < 2e-3f);
+                poses++;
+            }
         }
+        CHECK(side == 2 && poses == 40);
+
+        // Sabers that whirl, from close to the shoulder to further than the arm goes: the hand is on the handle all the time, however far it is, nothing jumps, and wrists stay a person's
+        for (int k = 0; k < 2; k++) {
+            float const sign = k ? 1.f : -1.f;
+            Holding holding;
+            ArmPose last;
+            auto const& arm = figure.arms[k];
+            Vec const joint = figure.rest[arm.upper].position;
+            for (int i = 0; i < 72 * 20; i++) {
+                float const t = i / 72.f;
+                Pose const saber{joint + Vec{sign * .2f * std::sin(t * 2), -.2f + .3f * std::sin(t * 3), .55f + .35f * std::sin(t)}, Unit(Around({1, 0, 0}, std::sin(t * 2) * 1.5f) * Around({0, 0, 1}, sign * t * 3))};
+                auto const made = holding.Move(figure, k, {saber, figure.rest[arm.shoulder], joint, {}, 1, arm.longer}, 1 / 72.f);
+                // Around the middle of the handle: as far from it as the hollow of the fist is from the wrist
+                float const off = Length(made.wrist - saber.position - Rotate(saber.rotation, arm.middle)), hollow = Length(arm.grip - arm.middle);
+                CHECK(std::abs(off - hollow) < 1e-3f);
+                float const reach = Length(made.elbow - made.joint) + Length(made.wrist - made.elbow), whole = (arm.lengths[0] + arm.lengths[1]) * made.longer;
+                CHECK(std::abs(reach - whole) < whole * .002f && Fine(made.wrist) && Fine(made.elbow));
+                Quat const wrist = made.hand * Back(figure.rest[arm.hand].rotation) * Back(made.lower * Back(figure.rest[arm.lower].rotation));
+                Vec const along = Unit(made.wrist - made.elbow);
+                CHECK(std::abs(std::remainder(2 * std::atan2(Dot({wrist.x, wrist.y, wrist.z}, along), wrist.w), 6.2831853f)) < 1.2f);
+                if (i) CHECK(Length(made.elbow - last.elbow) < .08f && Angle(made.hand, last.hand) < .9f);
+                last = made;
+            }
+        }
+
+        // An avatar half as tall as its player: with the player's size its straight arms end where the player's do, and don't have to stretch
+        auto small = figure;
+        for (auto& joint : small.joints) joint.position = joint.position * .5f;
+        // And with arms that are short even for it
+        for (int const b : {LeftLowerArm, RightLowerArm, LeftHand, RightHand}) small.joints[small.bones[b]].position = small.joints[small.bones[b]].position * .7f;
+        small.skins.clear();
+        CHECK(small.Measure() && !small.arms[0].measured);
+        Settings mine;
+        mine.fit = true; mine.height = 182; mine.waist = 33; mine.arms = ArmsBy::Length; mine.arm = 58;
+        float const scale = FitScale(small, mine), longer = FitArm(small, 1, mine, scale), whole = (small.arms[1].lengths[0] + small.arms[1].lengths[1]) * scale;
+        CHECK(std::abs(small.eyes * scale - 1.82f * .936f) < 1e-3f && std::abs(whole * longer - .58f) < 1e-3f);
+        CHECK(std::abs(small.waist * scale * FitWaist(small, mine, scale) - .33f) < 1e-3f);
+        // By height and by an arm span that is the same, arms are as long
+        mine.arms = ArmsBy::Height; float const tall = FitArm(small, 0, mine, scale);
+        mine.arms = ArmsBy::Span; mine.span = 182; CHECK(std::abs(FitArm(small, 0, mine, scale) - tall) < 1e-5f);
+        Vec const joint{.2f, 1.45f, 0};
+        auto reached = [&](float far) { Vec const elbow = joint + Vec{whole / 2, 0, 0}, wrist = joint + Vec{whole, 0, 0}; return Bend({}, {}, joint, elbow, wrist, small.arms[1].lengths[0] * scale * longer, small.arms[1].lengths[1] * scale * longer, joint + Vec{0, 0, far}); };
+        CHECK(Length(reached(.53f).wrist - (joint + Vec{0, 0, .53f})) < 1e-3f && reached(.53f).longer < 1.001f);
+        // As far as the arm goes, and a little further than what was typed in: the hand is still there
+        CHECK(Length(reached(.58f).wrist - (joint + Vec{0, 0, .58f})) < 1e-3f && reached(.58f).longer < 1.02f && Length(reached(.66f).wrist - (joint + Vec{0, 0, .66f})) < 1e-3f);
+        // Turned with it: what was along the arm still is
+        auto const front = reached(.5f);
+        CHECK(Length(Unit(Rotate(front.upper, {1, 0, 0})) - Unit(front.elbow - joint)) < 1e-3f && Length(Unit(Rotate(front.lower, {1, 0, 0})) - Unit(front.wrist - front.elbow)) < 1e-3f && front.elbow.y < joint.y);
+    }
+    {
+        // Settings: what is written is read again, older files keep what they had, and nonsense changes nothing
+        Settings mine; mine.jiggle = .5f; mine.hands = mine.fit = true; mine.height = 163; mine.waist = 28; mine.arms = ArmsBy::Span; mine.arm = 51; mine.span = 161;
+        std::istringstream in(WriteSettings(mine));
+        auto const read = ParseSettings(in);
+        CHECK(WriteSettings(read) == WriteSettings(mine) && read.hands && read.fit && read.arms == ArmsBy::Span && read.height == 163);
+        std::istringstream old("# old\r\nhands=on\r\nlonger=on\r\njiggle=1.5\r\nreplays=off\r\nheight=nan\r\nwaist=\r\narm=9000\r\n");
+        auto const was = ParseSettings(old);
+        CHECK(!was.hands && !was.fit && was.jiggle == 1.5f && !was.replays && was.height == 170 && was.waist == 30 && was.arm == ArmRange.most);
+    }
+    {
         // An arm reaches a place it can, and keeps its lengths; one too far stays as long as it is
         auto [elbow, end] = Reach({0, 1.4f, 0}, .28f, .26f, {.3f, 1.2f, .25f}, {0, -1, -1});
         CHECK(Length(end - Vec{.3f, 1.2f, .25f}) < 1e-4f && std::abs(Length(elbow - Vec{0, 1.4f, 0}) - .28f) < 1e-4f && std::abs(Length(end - elbow) - .26f) < 1e-4f && elbow.y < 1.4f);
@@ -173,7 +239,6 @@ int main(int count, char** given) {
         // Facing looks where it is told
         Quat const f = Facing({1, 0, 0}, {0, 1, 0});
         CHECK(Length(Rotate(f, {0, 0, 1}) - Vec{1, 0, 0}) < 1e-4f && Length(Rotate(f, {0, 1, 0}) - Vec{0, 1, 0}) < 1e-4f);
-        CHECK(std::abs(TwistAround(Around({0, 0, 1}, .7f), {0, 0, 1}) - .7f) < 1e-4f);
         // In a replay: the avatar stands where the player was, turned as they were, and not where the camera is
         Pose const camera{{1, 1.6f, -2}, Around({0, 1, 0}, .5f), 1}, head{{0, 1.7f, 0}, Around({0, 1, 0}, -.3f), 1}, avatar{{1, 0, -2.1f}, Around({0, 1, 0}, .5f), 1};
         Pose const moved = Moved(avatar, camera, head);
@@ -214,7 +279,7 @@ int main(int count, char** given) {
     }
     for (int i = 1; i < count; i++) try {
         auto const start = std::chrono::steady_clock::now();
-        auto const physics = ReadPhysics(given[i]);
+        auto const physics = ReadPhysics(given[i], true);
         double const took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         size_t bones = 0; for (auto const& row : physics.rows) bones += row.bones.size();
         std::vector<Swing> swings(physics.rows.begin(), physics.rows.end());
@@ -234,34 +299,16 @@ int main(int count, char** given) {
             std::printf("%s: %zu joints, %zu rows set up by the maker, %zu more for jiggling:", given[i], physics.joints.size(), physics.made, more.rows.size() - more.made);
             for (size_t r = more.made; r < more.rows.size(); r++) std::printf(" %s", more.rows[r].bones[0].path.back().name.c_str());
             std::puts("");
-            auto const standing = Standing(physics.joints);
-            for (char side : {'l', 'r'}) {
-                Arm const arm = ArmByNames(physics.joints, side);
-                if (arm.hand < 0 || arm.lower < 0) { std::printf("   %c: no arm found by its names\n", side); continue; }
-                float const sign = side == 'l' ? -1 : 1;
-                Grip const grip = GripOf(standing, arm, sign);
-                Quat const saber = Unit(standing[arm.hand].rotation * Back(grip.turn));
-                Vec const wrist = standing[arm.hand].position, middle = wrist - Rotate(saber, grip.middle - grip.reach) + Rotate(saber, grip.middle), blade = Rotate(saber, {0, 0, 1});
-                int fingers = 0; for (int f : arm.fingers) fingers += f >= 0;
-                auto const fist = Fist(physics.joints, standing, arm, sign);
-                Vec const off = middle - wrist;
-                std::printf("   %c hand: %d finger bones, %zu close, handle %.3f %.3f %.3f from the wrist, blade %.2f %.2f %.2f\n", side, fingers, fist.size(), off.x, off.y, off.z, blade.x, blade.y, blade.z);
-                float const hand = Length(standing[arm.fingers[3]].position - wrist);
-                CHECK(fingers == 15 && fist.size() >= 12 && Length(off) > hand * .3f && Length(off) < hand * 1.2f && Fine(blade));
-                // Holding a saber in front of the chest, pointing forward and up: the arm gets there with its own lengths, the elbow out and down
-                ArmRest const rest{standing[arm.upper].rotation, standing[arm.lower].rotation, standing[arm.hand].rotation, standing[arm.lower].position - standing[arm.upper].position, standing[arm.hand].position - standing[arm.lower].position};
-                Vec const shoulder = standing[arm.upper].position;
-                float const a = Length(rest.upperWay), b = Length(rest.lowerWay);
-                Pose const front{shoulder + Vec{-sign * .25f, -.35f, .9f} * (a + b), Unit(Around({1, 0, 0}, -.6f) * Around({0, 0, 1}, sign * .3f)), 1};
-                auto const holding = Hold(rest, grip, {}, 1, front, shoulder, a, b, {}, sign);
-                Vec const elbow = shoulder + Rotate(holding.upper * Back(rest.upper), rest.upperWay), wristAt = elbow + Rotate(holding.lower * Back(rest.lower), rest.lowerWay);
-                std::printf("   %c arm: elbow off by %.4f, wrist off by %.4f of %.2f, elbow %.2f %.2f %.2f from the shoulder, forearm twisted %.0f degrees\n", side, Length(elbow - holding.elbow), Length(wristAt - holding.wrist), a + b, (elbow - shoulder).x, (elbow - shoulder).y, (elbow - shoulder).z, holding.twist * 57.3f);
-                CHECK(Length(elbow - holding.elbow) < (a + b) * 1e-3f && Length(wristAt - holding.wrist) < (a + b) * 1e-3f);
-                CHECK((elbow - shoulder).y < 0 && (elbow - shoulder).x * sign > 0);
-                // The handle's middle is in the closed hand: near the fist's middle, not at the wrist
-                Vec const handle = front.position + Rotate(front.rotation, grip.middle);
-                CHECK(Length(handle - holding.wrist) > hand * .3f && Length(handle - holding.wrist) < hand * 1.2f);
-            }
+            if (auto const* figure = physics.figure.get()) {
+                Settings mine;
+                float const scale = FitScale(*figure, mine);
+                std::printf("   eyes %.3f up, waist %.3f wide; for a player of 170 cm: %.2f times as large, waist %.2f times as wide\n", figure->eyes, figure->waist, scale, FitWaist(*figure, mine, scale));
+                for (int k = 0; k < 2; k++) {
+                    auto const& arm = figure->arms[k];
+                    std::printf("   %s hand: fist %s, %zu finger bones close, %zu twist bones, wrist %.3f %.3f %.3f from the saber, arm %.3f long, %.2f times that for the player\n", k ? "right" : "left", arm.measured ? "measured" : "not measured", arm.fist.size(), arm.twists.size(), arm.grip.x, arm.grip.y, arm.grip.z, arm.lengths[0] + arm.lengths[1], FitArm(*figure, k, mine, scale));
+                    CHECK(arm.ready && Fine(arm.grip) && figure->waist > 0 && scale > 0);
+                }
+            } else std::puts("   no whole human in it");
         }
         std::printf("%s: root \"%s\", %zu rows, %zu bones, %zu colliders, read in %.0f ms, bones and points differ by up to %.4f\n", given[i], physics.root.c_str(), physics.rows.size(), bones, physics.colliders.size(), took, most);
         if (!physics.rows.empty()) { auto const& r = physics.rows[0]; std::printf("   first: holder %s, bone %s, damping %.2f, elasticity %.2f, stiffness %.2f, inert %.2f, gravity %.4f, %zu colliders\n", r.holder.empty() ? "-" : r.holder.back().name.c_str(), r.bones[0].path.back().name.c_str(), r.damping, r.elasticity, r.stiffness, r.inert, r.gravity.y, r.colliders.size()); }

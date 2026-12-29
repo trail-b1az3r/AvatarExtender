@@ -3,7 +3,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-flags="-std=c++20 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -I$here/include"
-printf '%s\n' "$here"/test/physics_test.cpp "$here"/src/{unpack,bundle,physics,hands}.cpp | xargs -P 4 -I{} sh -c 'g++ '"$flags"' -c {} -o "'"$work"'/$(basename {}).o"'
+flags="-std=c++20 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -I$here/include -DHUMAN=\\\"$here/test/highsaber.txt\\\""
+printf '%s\n' "$here"/test/physics_test.cpp "$here"/src/{unpack,bundle,physics,hands,figure,settings}.cpp | xargs -P 4 -I{} sh -c 'g++ '"$flags"' -c {} -o "'"$work"'/$(basename {}).o"'
 g++ -fsanitize=address,undefined "$work"/*.o -o "$work/test" -lz
 "$work/test" "$@"

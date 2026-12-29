@@ -1,5 +1,6 @@
 // Finds the avatar the CustomAvatars mod shows and swings what its maker set up with Dynamic Bone, and what should jiggle.
-// In replays it also puts the avatar where the player was rather than where the camera is. Hands and fingers are CustomAvatars' own.
+// In replays it also puts the avatar where the player was rather than where the camera is. When the player wants that, it makes the avatar as large as the player
+// and puts its hands on the sabers. Otherwise size, hands and fingers are CustomAvatars' own.
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -11,6 +12,9 @@
 
 #include "GlobalNamespace/MainMenuViewController.hpp"
 #include "GlobalNamespace/PlayerTransforms.hpp"
+#include "GlobalNamespace/Saber.hpp"
+#include "GlobalNamespace/SaberType.hpp"
+#include "GlobalNamespace/VRController.hpp"
 #include "System/Delegate.hpp"
 #include "UnityEngine/Application.hpp"
 #include "UnityEngine/Camera.hpp"
@@ -23,6 +27,7 @@
 #include "UnityEngine/Time.hpp"
 #include "UnityEngine/Transform.hpp"
 #include "UnityEngine/Vector3.hpp"
+#include "UnityEngine/XR/XRNode.hpp"
 #include "beatsaber-hook/shared/config/config-utils.hpp"
 #include "beatsaber-hook/shared/utils/hooking.hpp"
 #include "beatsaber-hook/shared/utils/il2cpp-functions.hpp"
@@ -31,7 +36,9 @@
 #include "custom-types/shared/macros.hpp"
 #include "custom-types/shared/register.hpp"
 #include "hands.hpp"
+#include "menu.hpp"
 #include "physics.hpp"
+#include "settings.hpp"
 #include "scotland2/shared/modloader.h"
 
 namespace fs = std::filesystem;
@@ -48,18 +55,31 @@ DEFINE_TYPE(AvatarExtender, Mover);
 namespace AvatarExtender {
     using Held = SafePtrUnity<UnityEngine::Transform>;
 
-    /// What the player chose in the mod's own folder, settings.txt. It is written with these when it isn't there.
-    struct Settings {
-        /// 1 as it comes, 0 for none, up to 2 for more
-        float jiggle = 1;
-        /// In replays, the avatar where the player was, and the replay's own figure hidden
-        bool replays = true;
-    };
-
-    /// A human body: its head, which is put where the player's was in replays. Hands and fingers are left to CustomAvatars
+    /// A human body: its head, which is put where the player's was in replays, and what is moved for its size and its hands
     struct Body {
+        struct Side {
+            Held shoulder, upper, lower, hand;
+            /// What CustomAvatars puts where the hand of the player is
+            Held tracked;
+            /// Joint numbers with them, as in Figure
+            std::vector<std::pair<Held, int>> parts, twists;
+            std::vector<std::pair<Held, Quat>> fist;
+            Holding holding;
+            Held thigh, shin, foot;
+            bool ready = false;
+        };
         Held head;
         Vec headScale{1, 1, 1};
+        std::shared_ptr<Figure const> figure;
+        Side sides[2];
+        /// The bone that says where the chest looks, and its joint
+        Held chest;
+        int chestJoint = -1;
+        /// For the waist: the hips get wider, and the bones right on what does that belong to other parts of the body stay as they are. between: from the hips to the spine.
+        Held hips;
+        std::vector<Held> between, kept;
+        /// How large the other mod had the avatar, and how large it was made here
+        std::optional<std::pair<Vec, Vec>> sized;
     };
 
     /// The avatar as it is in the game now
@@ -73,9 +93,9 @@ namespace AvatarExtender {
     };
 
     /// What was changed for one frame only and is put back before the other mod moves the avatar again
-    struct Undo {
-        Held root; UnityEngine::Vector3 at; UnityEngine::Quaternion turn; bool moved = false;
-        Held head; UnityEngine::Vector3 scale; bool shown = false;
+    struct Changed {
+        struct State { UnityEngine::Vector3 at; UnityEngine::Quaternion turn; UnityEngine::Vector3 size; };
+        Held bone; State was, now;
     };
 
     /// A file is read beside the game, which waits for nothing
@@ -84,12 +104,17 @@ namespace AvatarExtender {
     static std::unique_ptr<Rig> rig;
     static std::shared_ptr<Reading> reading;
     static Settings settings;
-    static Undo undo;
+    static std::vector<Changed> changed;
     static SafePtrUnity<GlobalNamespace::PlayerTransforms> player;
+    static SafePtrUnity<GlobalNamespace::Saber> sabers[2];
+    /// The hands outside of songs, where the menu's pointers stick out of them as sabers do
+    static SafePtrUnity<GlobalNamespace::VRController> controllers[2];
     static SafePtrUnity<UnityEngine::GameObject> replayFigure;
     static fs::path worn;
     static fs::file_time_type wornSince;
     static bool failed = false;
+    /// Whether the avatar was read with the human in it
+    static bool human = false;
     static float wait = 0;
 
     static Vec From(UnityEngine::Vector3 v) { return {v.x, v.y, v.z}; }
@@ -117,44 +142,34 @@ namespace AvatarExtender {
         return folder / "Avatars" / name;
     }
 
-    static Settings ReadSettings() {
-        fs::path const file = fs::path(getDataDir(modInfo)) / "settings.txt";
-        Settings made;
-        std::ifstream in(file);
-        if (!in) {
-            std::error_code error;
-            fs::create_directories(file.parent_path(), error);
-            std::ofstream out(file);
-            out << "# AvatarExtender. Changes count once the avatar is put on again, or the game starts again.\n"
-                   "# How much breasts and bottoms jiggle when the avatar's maker didn't set them up: 0 for not at all, 1 as it comes, up to 2\n"
-                   "jiggle=1\n"
-                   "# In replays, the avatar where the player was instead of where the camera is, and the replay's own figure hidden\n"
-                   "replays=on\n";
-            return made;
-        }
-        std::string line;
-        auto on = [](std::string value) { return !(value == "off" || value == "0" || value == "false" || value == "no"); };
-        while (std::getline(in, line)) {
-            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-            auto const is = line.find('=');
-            if (line.empty() || line[0] == '#' || is == std::string::npos) continue;
-            std::string const key = line.substr(0, is), value = line.substr(is + 1);
-            if (key == "jiggle") { try { made.jiggle = std::clamp(std::stof(value), 0.f, 2.f); } catch (...) {} }
-            else if (key == "replays") made.replays = on(value);
-        }
-        return made;
+    static fs::path SettingsFile() { return fs::path(getDataDir(modInfo)) / "settings.txt"; }
+    static void SaveSettings() {
+        fs::path const file = SettingsFile();
+        std::error_code error;
+        fs::create_directories(file.parent_path(), error);
+        std::ofstream out(file);
+        out << WriteSettings(settings);
+        if (!out.flush()) logger.warn("The settings can't be saved");
+    }
+    static void ReadSettings() {
+        std::ifstream in(SettingsFile());
+        settings = in ? ParseSettings(in) : Settings{};
+        if (!in.is_open()) SaveSettings();
     }
 
     static void Read(fs::path const& file) {
         reading = std::make_shared<Reading>();
-        settings = ReadSettings();
-        std::thread([file, into = reading, jiggle = settings.jiggle] {
+        ReadSettings();
+        human = settings.Human();
+        std::thread([file, into = reading, jiggle = settings.jiggle, human = human] {
             std::shared_ptr<Physics const> physics;
             try {
-                auto read = ReadPhysics(file);
+                auto read = ReadPhysics(file, human);
                 AddJiggle(read, jiggle);
                 physics = std::make_shared<Physics const>(std::move(read));
                 logger.info("{} has {} rows of bones, {} of them added to jiggle, and {} colliders", file.filename().string(), physics->rows.size(), physics->rows.size() - physics->made, physics->colliders.size());
+                if (auto const* figure = physics->figure.get()) logger.info("The eyes are {:.3f} up, the waist is {:.3f} wide, arms are {:.3f} long, and the hollow of the fist was {}", figure->eyes, figure->waist, figure->arms[1].lengths[0] + figure->arms[1].lengths[1], figure->arms[1].measured ? "measured" : "not found");
+                else if (human) logger.warn("There is no whole human in it, so its hands and size are left alone");
             } catch (std::exception const& error) { logger.warn("{} can't be read: {}", file.filename().string(), error.what()); }
             std::scoped_lock hold(into->lock);
             into->physics = std::move(physics); into->done = true;
@@ -186,6 +201,38 @@ namespace AvatarExtender {
         return key;
     }
 
+    /// The bones that are moved for the size and the hands
+    static void MakeHuman(Body& body, std::shared_ptr<Figure const> const& figure, UnityEngine::Transform* root) {
+        auto there = [&](int joint) { return joint >= 0 ? Down(root, figure->joints[joint].path) : nullptr; };
+        auto const& bones = figure->bones;
+        for (int k = 0; k < 2; k++) {
+            auto const& arm = figure->arms[k];
+            auto& side = body.sides[k];
+            side.shoulder = there(arm.shoulder); side.upper = there(arm.upper); side.lower = there(arm.lower); side.hand = there(arm.hand);
+            side.tracked = there(figure->trackedHand[k]);
+            side.thigh = there(bones[LeftUpperLeg + k]); side.shin = there(bones[LeftLowerLeg + k]); side.foot = there(bones[LeftFoot + k]);
+            for (int const joint : arm.parts) if (auto* bone = there(joint)) side.parts.emplace_back(bone, joint);
+            for (int const joint : arm.twists) if (auto* bone = there(joint)) side.twists.emplace_back(bone, joint);
+            for (auto const& [joint, turn] : arm.fist) if (auto* bone = there(joint)) side.fist.emplace_back(bone, turn);
+            side.ready = arm.ready && side.upper && side.lower && side.hand;
+            if (!side.ready) logger.warn("The avatar's {} arm can't be moved", k ? "right" : "left");
+        }
+        for (int const bone : {int(UpperChest), int(Chest), int(Spine)}) if (body.chestJoint < 0) if (auto* found = there(bones[bone])) { body.chest = found; body.chestJoint = bones[bone]; }
+
+        // The hips and the spine make the waist. From the spine up to the hips everything is in between
+        auto const& joints = figure->joints;
+        std::set<int> wide{bones[Hips]}, kept;
+        std::vector<int> between;
+        for (int i = bones[Spine]; i >= 0 && i != bones[Hips]; i = joints[i].parent) { between.push_back(i); if (joints[i].parent < 0) return; }
+        wide.insert(between.begin(), between.end());
+        // What belongs to another part of the body stays: the first bone on the way there
+        for (int const bone : {int(LeftUpperLeg), int(RightUpperLeg), int(Chest), int(UpperChest), int(Neck), int(Head), int(LeftShoulder), int(RightShoulder), int(LeftUpperArm), int(RightUpperArm)})
+            for (int i = bones[bone]; i >= 0; i = joints[i].parent) if (joints[i].parent >= 0 && wide.contains(joints[i].parent) && !wide.contains(i)) { kept.insert(i); break; }
+        for (int const joint : between) { auto* bone = there(joint); if (!bone) return; body.between.emplace_back(bone); }
+        for (int const joint : kept) { auto* bone = there(joint); if (!bone) return; body.kept.emplace_back(bone); }
+        body.hips = there(bones[Hips]);
+    }
+
     static std::optional<Body> MakeBody(Physics const& physics, UnityEngine::Transform* root, UnityEngine::Animator* animator) {
         if (!animator || !animator->get_isHuman()) {
             // Without a humanoid skeleton: the Head object that CustomAvatars puts at the player's head, so replays still move the avatar
@@ -211,6 +258,7 @@ namespace AvatarExtender {
         Body body;
         if (auto [head, joint] = bone(10); head) { body.head = head; float const own = joint >= 0 ? physics.joints[joint].scale : 1; body.headScale = {own, own, own}; }
         if (!body.head) return std::nullopt;
+        if (physics.figure) MakeHuman(body, physics.figure, root);
         return body;
     }
 
@@ -226,7 +274,7 @@ namespace AvatarExtender {
             for (int i = 0; i < int(UnityEngine::HumanBodyBones::LastBone); i++) if (auto bone = animator->GetBoneTransform(UnityEngine::HumanBodyBones(i)); bone) body.insert(bone->GetInstanceID());
         auto made = std::make_unique<Rig>();
         made->root = root;
-        if (auto made_ = MakeBody(physics, root, animator)) made->body.emplace(std::move(*made_));
+        if (auto made_ = MakeBody(physics, root, animator)) { made->body.emplace(std::move(*made_)); made->body->figure = physics.figure; }
         made->kinds = physics.colliders;
         for (auto const& collider : physics.colliders) { auto* place = Down(root, collider.path); made->colliders.emplace_back(place ? place : root); }
         size_t bones = 0;
@@ -249,7 +297,8 @@ namespace AvatarExtender {
     }
 
     static void PutBack();
-    static void Forget() { PutBack(); rig.reset(); }
+    static void OwnSize();
+    static void Forget() { PutBack(); OwnSize(); rig.reset(); }
 
     /// Once or twice a second: which avatar is worn, and is it there?
     static bool Look() {
@@ -271,12 +320,37 @@ namespace AvatarExtender {
         return rig != nullptr;
     }
 
-    /// Puts back what Pose changed for one frame, before the other mod moves the avatar again
+    static bool Same(UnityEngine::Vector3 a, UnityEngine::Vector3 b) { return Length(From(a) - From(b)) <= 1e-5f * (1 + Length(From(b))); }
+    static bool Same(UnityEngine::Quaternion a, UnityEngine::Quaternion b) { return std::abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) > 1 - 1e-6f; }
+    static Changed::State StateOf(Held& bone) { return {bone->get_localPosition(), bone->get_localRotation(), bone->get_localScale()}; }
+
+    /// Before a bone is changed for this frame
+    static void Change(Held& bone) {
+        for (auto const& one : changed) if (one.bone.ptr() == bone.ptr()) return;
+        auto const now = StateOf(bone);
+        changed.push_back({Held(bone.ptr()), now, now});
+    }
+    /// When all is changed. What isn't like this any more by the next frame was moved by another mod since, and is left to it.
+    static void Settled() { for (auto& one : changed) one.now = StateOf(one.bone); }
+
+    /// Puts back what was changed for one frame, before the other mod moves the avatar again
     static void PutBack() {
-        if (undo.moved && undo.root) undo.root->SetLocalPositionAndRotation(undo.at, undo.turn);
-        if (undo.shown && undo.head) undo.head->set_localScale(undo.scale);
-        undo.root = static_cast<UnityEngine::Transform*>(nullptr); undo.head = static_cast<UnityEngine::Transform*>(nullptr);
-        undo.moved = undo.shown = false;
+        for (auto& one : changed) {
+            if (!one.bone) continue;
+            auto const now = StateOf(one.bone);
+            if (Same(now.at, one.now.at)) one.bone->set_localPosition(one.was.at);
+            if (Same(now.turn, one.now.turn)) one.bone->set_localRotation(one.was.turn);
+            if (Same(now.size, one.now.size)) one.bone->set_localScale(one.was.size);
+        }
+        changed.clear();
+    }
+
+    /// The avatar as large as the other mod had it. Its size stays from frame to frame, so that the other mod poses it with that when it can.
+    static void OwnSize() {
+        if (!rig || !rig->body || !rig->body->sized) return;
+        auto const [own, made] = *rig->body->sized;
+        rig->body->sized.reset();
+        if (rig->root && Same(rig->root->get_localScale(), To(made))) rig->root->set_localScale(To(own));
     }
 
     static Pose PoseOf(UnityEngine::Transform* of) {
@@ -288,6 +362,18 @@ namespace AvatarExtender {
     static void LookAround() {
         if (!player) player = UnityEngine::Object::FindObjectOfType<GlobalNamespace::PlayerTransforms*>();
         if (settings.replays && !replayFigure) replayFigure = UnityEngine::GameObject::Find("ReplayCustomAvatar").unsafePtr();
+        if (!settings.Human() || !rig->body->figure) return;
+        if (!sabers[0] || !sabers[1]) for (auto saber : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::Saber*>()) {
+            if (!saber) continue;
+            sabers[saber->get_saberType() == GlobalNamespace::SaberType::SaberA ? 0 : 1] = saber;
+        }
+        if (!controllers[0] || !controllers[1] || !controllers[0]->get_isActiveAndEnabled() || !controllers[1]->get_isActiveAndEnabled())
+            for (auto controller : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::VRController*>()) {
+                if (!controller || !controller->get_isActiveAndEnabled()) continue;
+                auto const node = controller->get_node();
+                if (node == UnityEngine::XR::XRNode::LeftHand) controllers[0] = controller;
+                else if (node == UnityEngine::XR::XRNode::RightHand) controllers[1] = controller;
+            }
     }
 
     /// In replays the camera isn't where the player's head was: the replay mod keeps that head in PlayerTransforms.
@@ -307,26 +393,160 @@ namespace AvatarExtender {
             if (Length(at - from.position) > Length(at - to.position)) return;
         }
         auto* root = rig->root.ptr();
-        undo.root = root; undo.at = root->get_localPosition(); undo.turn = root->get_localRotation(); undo.moved = true;
+        Change(rig->root);
         Quat const headWas = body.head ? From(body.head->get_rotation()) : Quat{};
         Pose const moved = Moved(PoseOf(root), from, to);
         root->SetPositionAndRotation(To(moved.position), To(moved.rotation));
         if (body.head) {
+            Change(body.head);
             body.head->set_rotation(To(to.rotation * Back(from.rotation) * headWas));
             // A head hidden for the view from the eyes is shown again when the camera is somewhere else
             auto const scale = body.head->get_localScale();
             if (Length(PoseOf(seen).position - to.position) > .35f && std::abs(scale.x) < 1e-3f * std::max(1e-6f, std::abs(body.headScale.x))) {
-                undo.head = body.head.ptr(); undo.scale = scale; undo.shown = true;
                 body.head->set_localScale(To(Vec{body.headScale.x, body.headScale.y, body.headScale.z}));
             }
         }
     }
 
-    static void Posing() {
+    /// The avatar as tall as the player, around the player's head. Returns whether it had another size.
+    static bool Sizing(Body& body, float wanted) {
+        auto* root = rig->root.ptr();
+        float const now = root->get_lossyScale().x;
+        if (!(wanted > 1e-4f) || !(now > 1e-6f)) return false;
+        float const by = wanted / now;
+        if (std::abs(by - 1) < .001f) return false;
+        Vec around;
+        if (player && player->_headTransform) around = From(player->_headTransform->get_position());
+        else if (auto camera = UnityEngine::Camera::get_main()) around = From(camera->get_transform()->get_position());
+        else if (body.head) around = From(body.head->get_position());
+        else return false;
+        // Its place is put back for the next frame, and its size stays
+        Change(rig->root);
+        Vec const own = From(root->get_localScale()), place = From(root->get_position());
+        if (!body.sized || !Same(To(own), To(body.sized->second))) body.sized = {own, own * by};
+        else body.sized->second = own * by;
+        root->set_localScale(To(body.sized->second));
+        root->set_position(To(around + (place - around) * by));
+        for (auto& one : changed) if (one.bone.ptr() == root) one.was.size = To(body.sized->second);
+        return true;
+    }
+
+    /// Feet that went through the floor with the new size stand on it, with bent knees
+    static void Standing(Body& body, float scale) {
+        float floor = 0;
+        if (player && player->_originParentTransform) floor = player->_originParentTransform->get_position().y;
+        auto const& figure = *body.figure;
+        for (int k = 0; k < 2; k++) {
+            auto& side = body.sides[k];
+            if (!side.thigh || !side.shin || !side.foot) continue;
+            Vec const hip = From(side.thigh->get_position()), knee = From(side.shin->get_position()), ankle = From(side.foot->get_position());
+            float const lowest = floor + figure.rest[figure.bones[LeftFoot + k]].position.y * scale;
+            if (ankle.y > lowest - .005f || hip.y < lowest) continue;
+            auto const foot = side.foot->get_rotation();
+            // A straight leg bends to the front
+            Vec const ahead = body.chest ? Rotate(Upright(From(body.chest->get_rotation()) * Back(figure.rest[body.chestJoint].rotation)), {0, 0, .02f}) : Vec{};
+            auto const bent = Bend(From(side.thigh->get_rotation()), From(side.shin->get_rotation()), hip, knee, ankle, Length(knee - hip), Length(ankle - knee), {ankle.x, lowest, ankle.z}, ahead);
+            Change(side.thigh); Change(side.shin); Change(side.foot);
+            side.thigh->set_rotation(To(bent.upper)); side.shin->set_rotation(To(bent.lower)); side.foot->set_rotation(foot);
+        }
+    }
+
+    /// The hips and the waist wider, and everything that only hangs on them, such as skirts. Legs, chest and all above stay as they are.
+    static void Widening(Body& body, float by) {
+        if (!body.hips || std::abs(by - 1) < .005f) return;
+        Change(body.hips);
+        body.hips->set_localScale(To(From(body.hips->get_localScale()) * by));
+        for (auto& bone : body.between) if (bone) { Change(bone); bone->set_localPosition(To(From(bone->get_localPosition()) * (1 / by))); }
+        for (auto& bone : body.kept) if (bone) { Change(bone); bone->set_localPosition(To(From(bone->get_localPosition()) * (1 / by))); bone->set_localScale(To(From(bone->get_localScale()) * (1 / by))); }
+    }
+
+    /// How long an arm is: everything on it as far out as it has to be
+    static void Lengthen(Body::Side& side, Figure const& figure, float longer) { for (auto& [bone, joint] : side.parts) if (bone) { Change(bone); bone->set_localPosition(To(figure.joints[joint].position * longer)); } }
+
+    /// A hand on its saber's handle, the arm that reaches for it, and the fingers around it, as HighSaber's replay viewer does it
+    static void OnSaber(Body& body, int k, Pose const& saber, float scale, float longer, float seconds) {
+        auto const& figure = *body.figure;
+        auto& side = body.sides[k];
+        ArmAt at{saber, {}, {}, {}, scale, longer};
+        if (side.shoulder) {
+            Change(side.shoulder);
+            side.shoulder->set_localRotation(To(figure.joints[figure.arms[k].shoulder].rotation));
+            at.shoulder = PoseOf(side.shoulder);
+        }
+        at.joint = From(side.upper->get_position());
+        if (body.chest) at.chest = Upright(From(body.chest->get_rotation()) * Back(figure.rest[body.chestJoint].rotation));
+        else if (body.head) at.chest = Upright(From(body.head->get_rotation()));
+        auto const made = side.holding.Move(figure, k, at, seconds);
+        if (made.shoulder) side.shoulder->set_rotation(To(*made.shoulder));
+        Change(side.upper); Change(side.lower); Change(side.hand);
+        Lengthen(side, figure, made.longer);
+        side.upper->set_rotation(To(made.upper));
+        side.lower->set_rotation(To(made.lower));
+        for (auto& [bone, joint] : side.twists) if (bone) bone->set_rotation(To(made.twist * figure.rest[joint].rotation));
+        side.hand->set_rotation(To(made.hand));
+        side.hand->set_position(To(made.wrist));
+        for (auto& [finger, turn] : side.fist) if (finger) { Change(finger); finger->set_localRotation(To(turn)); }
+    }
+
+    /// A hand where the other mod wants it, on an arm of another length
+    static void InReach(Body& body, int k, Vec to, float scale, float longer) {
+        auto const& figure = *body.figure;
+        auto const& arm = figure.arms[k];
+        auto& side = body.sides[k];
+        auto const hand = side.hand->get_rotation();
+        auto const bent = Bend(From(side.upper->get_rotation()), From(side.lower->get_rotation()), From(side.upper->get_position()), From(side.lower->get_position()), From(side.hand->get_position()), arm.lengths[0] * scale * longer, arm.lengths[1] * scale * longer, to);
+        Change(side.upper); Change(side.lower); Change(side.hand);
+        Lengthen(side, figure, longer * bent.longer);
+        side.upper->set_rotation(To(bent.upper));
+        side.lower->set_rotation(To(bent.lower));
+        side.hand->set_rotation(hand);
+        side.hand->set_position(To(bent.wrist));
+    }
+
+    /// The avatar's size and its hands, as the player wants them
+    static void Shaping(Body& body, float seconds) {
+        if (!settings.fit) OwnSize();
+        if (!body.figure || !settings.Human()) return;
+        auto const& figure = *body.figure;
+        // Where the player's hands are, before a new size moves what stands for them on the avatar
+        std::optional<Pose> tracked[2], held[2];
+        for (int k = 0; k < 2; k++) {
+            if (body.sides[k].tracked) tracked[k] = PoseOf(body.sides[k].tracked);
+            // In a song or a replay the saber, which the replay moves; in the menus the controller with its pointer
+            if (sabers[k] && sabers[k]->get_isActiveAndEnabled()) held[k] = PoseOf(sabers[k]->get_transform().ptr());
+            else if (controllers[k] && controllers[k]->get_isActiveAndEnabled()) held[k] = PoseOf(controllers[k]->get_transform().ptr());
+        }
+        if (settings.fit) {
+            Sizing(body, FitScale(figure, settings));
+            Standing(body, rig->root->get_lossyScale().x);
+            Widening(body, FitWaist(figure, settings, rig->root->get_lossyScale().x));
+        }
+        float const scale = rig->root->get_lossyScale().x;
+        if (!(scale > 1e-6f)) return;
+        for (int k = 0; k < 2; k++) {
+            auto& side = body.sides[k];
+            if (!side.ready || !side.upper || !side.lower || !side.hand) continue;
+            float const longer = settings.fit ? FitArm(figure, k, settings, scale) : figure.arms[k].longer;
+            if (settings.hands && held[k]) OnSaber(body, k, *held[k], scale, longer, seconds);
+            else {
+                side.holding.Reset();
+                if (!settings.fit) continue;
+                // As the avatar's maker held the hand, or on the saber when that isn't said, or isn't where the saber is
+                int const target = figure.target[k], device = figure.trackedHand[k];
+                if (tracked[k] && target >= 0 && device >= 0 && (!held[k] || Length(tracked[k]->position - held[k]->position) < .3f))
+                    InReach(body, k, tracked[k]->position + Rotate(tracked[k]->rotation, Rotate(Back(figure.rest[device].rotation), figure.rest[target].position - figure.rest[device].position) * scale), scale, longer);
+                else if (held[k]) InReach(body, k, OnHandle(figure.arms[k], *held[k], scale).position, scale, longer);
+            }
+        }
+    }
+
+    static void Posing(float seconds) {
         if (!rig || !rig->body || !rig->root) return;
         auto& body = *rig->body;
         Replayed(body);
         if (settings.replays && replayFigure && replayFigure->get_activeSelf()) replayFigure->SetActive(false);
+        Shaping(body, seconds);
+        Settled();
     }
 
     static void Swinging(float seconds) {
@@ -372,13 +592,22 @@ namespace AvatarExtender {
         int const frame = UnityEngine::Time::get_frameCount();
         if (frame == lastFrame) return;
         lastFrame = frame;
-        Posing();
-        Swinging(UnityEngine::Time::get_unscaledDeltaTime());
+        float const seconds = UnityEngine::Time::get_unscaledDeltaTime();
+        Posing(seconds);
+        Swinging(seconds);
     }
 
     // Just before the picture is made comes after every LateUpdate, the other mod's too, and after the headset has said where the controllers are at last.
     // If that can't be had, LateUpdate does it, after the other mod's as long as this one was switched on after it.
     void Mover::LateUpdate() { if (!beforeRender) Safely(Frame); }
+
+    Settings const& Chosen() { return settings; }
+    void Choose(Settings const& chosen) {
+        settings = chosen;
+        SaveSettings();
+        // The human in the avatar is only read once it's needed
+        if (settings.Human() && !human) wornSince = {};
+    }
 
     static void Hook() {
         // The last moment of all: when the first camera of a frame is about to see what is there. Other mods that pose the avatar just before the picture
@@ -421,5 +650,7 @@ extern "C" __attribute__((visibility("default"))) void setup(CModInfo* info) noe
 extern "C" __attribute__((visibility("default"))) void late_load() noexcept {
     il2cpp_functions::Init();
     custom_types::Register::AutoRegister();
+    AvatarExtender::ReadSettings();
+    AvatarExtender::AddMenu();
     INSTALL_HOOK(logger, MenuShown);
 }
