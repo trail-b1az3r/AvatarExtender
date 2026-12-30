@@ -25,6 +25,9 @@ namespace AvatarExtender {
         std::vector<std::array<float, 4>> weights;
     };
 
+    /// A waist is about this many times as far around as it is across
+    constexpr float AROUND = 2.75f;
+
     struct Figure {
         /// Everything of the avatar as its maker left it: in the one above, and in the space of the topmost object
         std::vector<Joint> joints;
@@ -40,7 +43,7 @@ namespace AvatarExtender {
         /// How large its maker made the topmost object. Everything else here is without that, as the game has it in how large the object is.
         float size = 1;
 
-        /// How high the eyes are, and how wide the waist is from side to side, in the avatar's own size
+        /// How high the eyes are, and how far it is all around the waist, in the avatar's own size
         float eyes = 0, waist = 0;
 
         struct Arm {

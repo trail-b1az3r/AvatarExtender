@@ -5,7 +5,8 @@ A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, wh
 ## What it does
 
 - **Hand correction** (off at first): closes the avatar's hands around the saber handles the way HighSaber's replay viewer does. It measures the hollow of the fist on the avatar's own mesh, closes the fingers unless they are closed already, and moves shoulder, elbow and wrist as a person's would for where the saber is. The hand is always at the saber: an arm that is too short gets longer. HighSaber knows a whole replay in advance and evens out movements both ways. In the game only what was before is known, so the same smoothing follows the sabers instead. On avatars with bones that are scaled differently along their axes, hands can be a little off from HighSaber's.
-- **Scale avatar to my body** (off at first): makes the avatar as tall as you, its waist as wide and its arms as long as yours, so sabers don't float out of the hands of a small avatar when your arms are fully extended. The length of the arms comes from your height, from shoulder to wrist, or from your arm span. The waist gets at most 1.6 times as wide and at least 0.6 times. It works with and without hand correction.
+- **Scale avatar to my body** (off at first): makes the avatar as tall as you, its waist as large around and its arms as long as yours, so sabers don't float out of the hands of a small avatar when your arms are fully extended. The length of the arms comes from your height, from shoulder to wrist, or from your arm span. The waist gets at most 1.6 times as large and at least 0.6 times. It works with and without hand correction.
+- **Calibrate arm length:** measures your arms with the controllers. Press the button, stretch both arms straight out to the sides within three seconds, and hold them there for three more. It only fills in the settings for your arms, and the avatar follows them while it is scaled to your body.
 - With both off, size, hands and fingers are left to CustomAvatars as it moves them. Both need a humanoid skeleton.
 - **Replays:** Replay4Vivify moves the sabers to where the player's hands were and keep the player's head in the game's `PlayerTransforms`, but the CustomAvatars mod puts the avatar at the camera. AvatarExtender moves the avatar to where the player's head was, turned as it was. Replay4Vivify's own figure for the third-person camera is hidden while a custom avatar is worn. A head that CustomAvatars hid by shrinking it, for the view from the eyes, is shown again while the camera is somewhere else.
 - **Dynamic Bone:** hair, skirts and tails swing as their makers set up with Dynamic Bone. The game doesn't have Dynamic Bone's scripts, so Unity drops them when an avatar is loaded. This mod reads their settings from the avatar's file and turns the bones itself. It contains no code of Dynamic Bone: `src/physics.cpp` is written from what the settings mean.
@@ -19,7 +20,7 @@ Any avatar made for CustomAvatars works: `.avatar` bundles, and `.qavatar` files
 
 ## Settings
 
-In the game: Settings, Mod Settings, AvatarExtender. Changes there count at once.
+In the game: Settings, Mod Settings, AvatarExtender. Changes there count at once. At the bottom, the page says how tall the avatar is now, or why nothing can be done to it.
 
 They are kept in `settings.txt` in the mod's folder (`ModData/com.beatgames.beatsaber/Mods/avatarextender/`), which is written the first time the game starts with the mod. Changes in the file count once the avatar is put on again, or the game starts again.
 
@@ -30,18 +31,18 @@ They are kept in `settings.txt` in the mod's folder (`ModData/com.beatgames.beat
 | `handcorrection=off` | Hand correction | Hands closed around the saber handles |
 | `fit=off` | Scale avatar to my body | The avatar as large as you, by the lines below |
 | `height=170` | Height | Your height without shoes, in cm |
-| `waist=30` | Waist width | How wide your waist is from side to side, not around, in cm |
+| `waistaround=80` | Waist | All around your waist, in cm |
 | `arms=height` | Arm size | Where the length of your arms comes from: `height`, `length` or `span` |
 | `arm=55` | Arm length | From shoulder to wrist, in cm. Counts with `arms=length` |
 | `span=170` | Arm span | From fingertip to fingertip with both arms out, in cm. Counts with `arms=span` |
 
-`hands=` and `longer=` lines from earlier versions are ignored.
+`hands=` and `longer=` lines from earlier versions are ignored. A `waist=` line from 1.3.1, which was from side to side, is taken as 2.75 times that around.
 
 ## Building and testing
 
 `build.sh` builds `AvatarExtender-b<BUILD>.qmod`, where `BUILD` is the build's number. CI gives each build its run number, so its downloads are AvatarExtender-b1, -b2 and so on.
 
-`test/run.sh some.avatar` tests the parts that don't need the game, such as the swinging, the jiggle, the hands and the sizes. It also says what is set up in an avatar. `test/highsaber.txt` holds poses that HighSaber's own code made, which the hands have to match; `test/highsaber.mjs` writes it. Nothing in `src/main.cpp` and `src/menu.cpp`, the parts that talk to the game, can be tested without a headset.
+`test/run.sh some.avatar` tests the parts that don't need the game, such as the swinging, the jiggle, the hands and the sizes. It also says what is set up in an avatar. `test/highsaber.txt` holds poses that HighSaber's own code made, which the hands have to match; `test/highsaber.mjs` writes it. `src/main.cpp` runs in a stand-in for the game (`test/game/game.hpp`) with the avatar's bones, two sabers and a mod that poses the avatar first. That isn't CustomAvatars itself, and `src/menu.cpp` can't be tested without a headset.
 
 ## License
 

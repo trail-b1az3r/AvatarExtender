@@ -156,16 +156,38 @@ namespace AvatarExtender {
         return Hollow{along, across, along * bestA + palm * bestP + across * ((c0 + c1) / 2)};
     }
 
-    /// How wide the body is at its narrowest between the hips and the chest, from side to side
+    /// How far it is around these places, as a tape would go
+    static float Girth(std::vector<std::pair<float, float>> all) {
+        std::sort(all.begin(), all.end());
+        std::vector<std::pair<float, float>> hull;
+        for (int half = 0; half < 2; half++) {
+            size_t const from = hull.size();
+            for (auto const& p : all) {
+                while (hull.size() >= from + 2) {
+                    auto const a = hull[hull.size() - 2], b = hull.back();
+                    if ((b.first - a.first) * (p.second - a.second) - (b.second - a.second) * (p.first - a.first) > 0) break;
+                    hull.pop_back();
+                }
+                hull.push_back(p);
+            }
+            hull.pop_back();
+            std::reverse(all.begin(), all.end());
+        }
+        float far = 0;
+        for (size_t i = 0; i < hull.size(); i++) { auto const a = hull[i], b = hull[(i + 1) % hull.size()]; far += std::hypot(b.first - a.first, b.second - a.second); }
+        return far;
+    }
+
+    /// How far it is around the body at its narrowest between the hips and the chest
     static float WaistOf(Figure const& figure) {
         auto const& bones = figure.bones;
-        // Without a mesh to measure: hips are about this much wider than the legs are apart
+        // Without a mesh to measure: hips are about this much wider than the legs are apart, and around it is about AROUND times as far as across
         float const apart = std::abs(figure.rest[bones[LeftUpperLeg]].position.x - figure.rest[bones[RightUpperLeg]].position.x) * 1.65f;
         int const top = bones[Chest] >= 0 ? bones[Chest] : bones[Neck] >= 0 ? bones[Neck] : bones[Head];
         float const low = figure.rest[bones[Hips]].position.y, high = figure.rest[top].position.y;
         std::set<int> const torso{bones[Hips], bones[Spine], bones[Chest], bones[UpperChest]};
         constexpr int slices = 8;
-        std::vector<float> across[slices];
+        std::vector<std::pair<float, float>> across[slices];
         if (high > low) for (auto const& skin : figure.skins) for (size_t v = 0; v < skin.points.size(); v++) {
             Vec sum; float much = 0;
             for (int n = 0; n < 4; n++) {
@@ -176,17 +198,25 @@ namespace AvatarExtender {
             if (much < .8f) continue;
             sum = sum * (1 / much);
             int const slice = int(std::floor((sum.y - low) / (high - low) * slices));
-            if (slice >= 0 && slice < slices) across[slice].push_back(sum.x);
+            if (slice >= 0 && slice < slices) across[slice].emplace_back(sum.x, sum.z);
         }
         float narrow = std::numeric_limits<float>::infinity();
         for (auto& all : across) {
             if (all.size() < 12) continue;
-            std::sort(all.begin(), all.end());
-            float const wide = all[size_t(double(all.size() - 1) * .98)] - all[size_t(double(all.size() - 1) * .02)];
+            // Without the few that stick out
+            float ends[2][2];
+            for (int way = 0; way < 2; way++) {
+                std::vector<float> one;
+                for (auto const& p : all) one.push_back(way ? p.second : p.first);
+                std::sort(one.begin(), one.end());
+                ends[way][0] = one[size_t(double(one.size() - 1) * .02)]; ends[way][1] = one[size_t(double(one.size() - 1) * .98)];
+            }
             // Something small in front, such as a buckle, isn't the waist
-            if (wide > apart * .5f) narrow = std::min(narrow, wide);
+            if (!(ends[0][1] - ends[0][0] > apart * .5f)) continue;
+            for (auto& p : all) p = {std::clamp(p.first, ends[0][0], ends[0][1]), std::clamp(p.second, ends[1][0], ends[1][1])};
+            narrow = std::min(narrow, Girth(all));
         }
-        return std::isfinite(narrow) ? std::min(narrow, std::max(apart, figure.eyes * .12f) * 2.5f) : apart;
+        return std::isfinite(narrow) ? std::min(narrow, std::max(apart, figure.eyes * .12f) * 2.5f * AROUND) : apart * AROUND;
     }
 
     bool Figure::Measure() {
@@ -247,9 +277,12 @@ namespace AvatarExtender {
             float const whole = arm.lengths[0] + arm.lengths[1];
             if (!(arm.lengths[0] > 1e-5f && arm.lengths[1] > 1e-5f)) continue;
             arm.longer = std::clamp(ARM * eyes / whole, 1.f, 1.4f);
+            // Some models have more bones on the way from the shoulder to the wrist. An arm only gets longer when all of them move out
+            std::set<int> along{arm.upper};
+            for (int i = arm.hand; i >= 0 && i != arm.upper; i = joints[i].parent) along.insert(i);
             for (int i = 0; i < int(joints.size()); i++) {
                 bool const twist = Twists(joints[i].name);
-                if (i == arm.lower || i == arm.hand || (twist && (joints[i].parent == arm.upper || joints[i].parent == arm.lower))) arm.parts.push_back(i);
+                if (i != arm.upper && (along.contains(i) || (twist && joints[i].parent != arm.hand && along.contains(joints[i].parent)))) arm.parts.push_back(i);
                 if (twist && joints[i].parent == arm.lower && i != arm.hand) arm.twists.push_back(i);
             }
             arm.ready = true;
@@ -431,7 +464,8 @@ namespace AvatarExtender {
             if (!mesh) continue;
             std::vector<int> bones;
             for (auto const& bone : object.value["m_Bones"].items) bones.push_back(numbered(numbers, bone));
-            if (auto skin = ReadSkin(*mesh, std::move(bones), object.value["m_BlendShapeWeights"].items)) figure->skins.push_back(std::move(*skin));
+            // Without a mesh the bones still say enough for a size
+            try { if (auto skin = ReadSkin(*mesh, std::move(bones), object.value["m_BlendShapeWeights"].items)) figure->skins.push_back(std::move(*skin)); } catch (std::exception const&) {}
         }
         if (!figure->Measure()) return nullptr;
         // They were only needed for that
