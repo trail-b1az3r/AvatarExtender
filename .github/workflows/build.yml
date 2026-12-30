@@ -11,8 +11,16 @@ concurrency:
 jobs:
   qmod:
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.mod.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
+      # A release says the version of its tag, and mod managers the one in qpm.json
+      - name: Check that the tag is the mod's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(jq -r .info.version qpm.json)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "::error::The tag is $GITHUB_REF_NAME, but qpm.json says $version"; exit 1; fi
       - name: Install qpm
         run: |
           curl -fsSL -o qpm.zip https://github.com/QuestPackageManager/QPM.CLI/releases/download/v1.5.12/qpm-linux-x64.zip
@@ -42,3 +50,21 @@ jobs:
       - name: Say so if it could not be stored
         if: steps.mod.outcome == 'failure'
         run: echo "::warning title=No download for this build::The build passed, but GitHub didn't store the file. The upload step says why, and it is mostly full storage."
+
+  # A tag like v1.3.2 makes a release of that build. What it says comes from CHANGELOG.md
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: qmod
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ARTIFACT: ${{ needs.qmod.outputs.artifact }}
+      BUILD: b${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Publish
+        run: bash .github/release.sh
