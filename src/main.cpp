@@ -113,6 +113,10 @@ namespace AvatarExtender {
     static fs::path worn;
     static fs::file_time_type wornSince;
     static bool failed = false;
+    static std::string why;
+    static std::optional<Calibration> calibration;
+    /// What came of the last one
+    static std::string calibrated;
     /// Whether the avatar was read with the human in it
     static bool human = false;
     static float wait = 0;
@@ -235,6 +239,15 @@ namespace AvatarExtender {
 
     static std::optional<Body> MakeBody(Physics const& physics, UnityEngine::Transform* root, UnityEngine::Animator* animator) {
         if (!animator || !animator->get_isHuman()) {
+            // Once an avatar is loaded, nothing in the game may say any more that it is a human. Its file still does
+            if (auto const* figure = physics.figure.get()) if (auto* head = Down(root, figure->joints[figure->bones[Head]].path)) {
+                Body body;
+                body.head = head;
+                float const own = figure->joints[figure->bones[Head]].scale;
+                body.headScale = {own, own, own};
+                MakeHuman(body, physics.figure, root);
+                return body;
+            }
             // Without a humanoid skeleton: the Head object that CustomAvatars puts at the player's head, so replays still move the avatar
             int const count = root->get_childCount();
             for (int i = 0; i < count; i++) {
@@ -272,6 +285,7 @@ namespace AvatarExtender {
         auto animator = found->GetComponentInChildren<UnityEngine::Animator*>(true);
         if (animator && animator->get_isHuman())
             for (int i = 0; i < int(UnityEngine::HumanBodyBones::LastBone); i++) if (auto bone = animator->GetBoneTransform(UnityEngine::HumanBodyBones(i)); bone) body.insert(bone->GetInstanceID());
+        if (physics.figure) for (int const joint : physics.figure->bones) if (joint >= 0) if (auto* bone = Down(root, physics.figure->joints[joint].path)) body.insert(bone->GetInstanceID());
         auto made = std::make_unique<Rig>();
         made->root = root;
         if (auto made_ = MakeBody(physics, root, animator)) { made->body.emplace(std::move(*made_)); made->body->figure = physics.figure; }
@@ -358,6 +372,16 @@ namespace AvatarExtender {
         return {From(of->get_position()), From(of->get_rotation()), s.x};
     }
 
+    static void FindHands() {
+        if (controllers[0] && controllers[1] && controllers[0]->get_isActiveAndEnabled() && controllers[1]->get_isActiveAndEnabled()) return;
+        for (auto controller : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::VRController*>()) {
+            if (!controller || !controller->get_isActiveAndEnabled()) continue;
+            auto const node = controller->get_node();
+            if (node == UnityEngine::XR::XRNode::LeftHand) controllers[0] = controller;
+            else if (node == UnityEngine::XR::XRNode::RightHand) controllers[1] = controller;
+        }
+    }
+
     /// The things of the game that say where the player is: found again twice a second while they are missing
     static void LookAround() {
         if (!player) player = UnityEngine::Object::FindObjectOfType<GlobalNamespace::PlayerTransforms*>();
@@ -367,13 +391,7 @@ namespace AvatarExtender {
             if (!saber) continue;
             sabers[saber->get_saberType() == GlobalNamespace::SaberType::SaberA ? 0 : 1] = saber;
         }
-        if (!controllers[0] || !controllers[1] || !controllers[0]->get_isActiveAndEnabled() || !controllers[1]->get_isActiveAndEnabled())
-            for (auto controller : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::VRController*>()) {
-                if (!controller || !controller->get_isActiveAndEnabled()) continue;
-                auto const node = controller->get_node();
-                if (node == UnityEngine::XR::XRNode::LeftHand) controllers[0] = controller;
-                else if (node == UnityEngine::XR::XRNode::RightHand) controllers[1] = controller;
-            }
+        FindHands();
     }
 
     /// In replays the camera isn't where the player's head was: the replay mod keeps that head in PlayerTransforms.
@@ -451,7 +469,7 @@ namespace AvatarExtender {
         }
     }
 
-    /// The hips and the waist wider, and everything that only hangs on them, such as skirts. Legs, chest and all above stay as they are.
+    /// The hips and the waist larger all around, and everything that only hangs on them, such as skirts. Legs, chest and all above stay as they are.
     static void Widening(Body& body, float by) {
         if (!body.hips || std::abs(by - 1) < .005f) return;
         Change(body.hips);
@@ -570,16 +588,62 @@ namespace AvatarExtender {
     template <typename F> static void Safely(F&& run) {
         if (failed) return;
         try { run(); }
-        catch (std::exception const& error) { failed = true; Forget(); logger.error("Stopped: {}", error.what()); }
-        catch (...) { failed = true; Forget(); logger.error("Stopped"); }
+        catch (std::exception const& error) { failed = true; why = error.what(); Forget(); logger.error("Stopped: {}", error.what()); }
+        catch (...) { failed = true; why = "unknown"; Forget(); logger.error("Stopped"); }
+    }
+
+    /// The player's arms, measured with the controllers. Nothing but the settings changes by it.
+    static void Calibrating(float seconds) {
+        if (!calibration) return;
+        FindHands();
+        auto camera = UnityEngine::Camera::get_main();
+        std::optional<Vec> hands[2];
+        for (int k = 0; k < 2; k++) if (camera && controllers[k] && controllers[k]->get_isActiveAndEnabled()) hands[k] = From(controllers[k]->get_transform()->get_position());
+        auto const now = calibration->Move(camera ? From(camera->get_transform()->get_position()) : Vec{}, hands[0], hands[1], seconds);
+        std::string const before = calibrated;
+        if (now == Calibration::Waiting) calibrated = "Stretch both arms straight out to the sides: " + std::to_string(int(std::ceil(calibration->Left())));
+        else if (now == Calibration::Measuring) calibrated = "Hold still: " + std::to_string(int(std::ceil(calibration->Left())));
+        else {
+            if (now == Calibration::Done) {
+                Settings chosen = settings;
+                calibration->Into(chosen);
+                Choose(chosen);
+                calibrated = "Your arms are " + std::to_string(int(chosen.arm)) + " cm long";
+            } else calibrated = "That didn't work. Keep both arms straight out to the sides, as high as your shoulders, until it's done";
+            calibration.reset();
+        }
+        if (calibrated != before) ShowState();
+    }
+    void Calibrate() { calibration.emplace(); calibrated.clear(); }
+    std::string const& Calibrated() { return calibrated; }
+
+    std::string Status() {
+        if (failed) return "Stopped after an error: " + why;
+        if (!settings.Human()) return "";
+        if (worn.empty()) return "No custom avatar is worn";
+        if (!reading) return "Looking for the avatar";
+        std::shared_ptr<Physics const> physics;
+        { std::scoped_lock hold(reading->lock); if (!reading->done) return "Reading the avatar"; physics = reading->physics; }
+        if (!physics) return "The avatar's file can't be read";
+        if (!human) return "Reading the avatar";
+        if (!physics->figure) return "This avatar has no humanoid skeleton, so its size and hands can't be changed";
+        if (!rig || !rig->root) return "The avatar isn't shown right now";
+        if (!rig->body || !rig->body->figure || !rig->body->sides[0].ready || !rig->body->sides[1].ready) return "Not all of the avatar's bones are where its file says";
+        if (!settings.fit) return "The avatar's hands follow your sabers";
+        // As it is in the game, not as it should be
+        auto tall = [&](float size) { return std::to_string(int(std::lround(settings.height * size / std::max(1e-6f, FitScale(*physics->figure, settings))))); };
+        return "The avatar was made " + tall(physics->figure->size) + " cm tall and is now " + tall(rig->root->get_lossyScale().x) + " cm";
     }
 
     void Mover::Update() {
         Safely([this] {
             PutBack();
-            wait -= UnityEngine::Time::get_unscaledDeltaTime();
+            float const seconds = UnityEngine::Time::get_unscaledDeltaTime();
+            Calibrating(seconds);
+            wait -= seconds;
             if (wait > 0) return;
             wait = .5f;
+            ShowState();
             if (rig && rig->body) LookAround();
             // Unity runs what was switched on last at the end: after the mod that moves the body
             if (Look()) { set_enabled(false); set_enabled(true); }

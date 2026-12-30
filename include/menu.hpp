@@ -7,4 +7,11 @@ namespace AvatarExtender {
     Settings const& Chosen();
     void Choose(Settings const& chosen);
     void AddMenu();
+    /// Starts measuring the player's arms, and what came of it, or what to do meanwhile
+    void Calibrate();
+    std::string const& Calibrated();
+    /// What is done to the avatar, or why nothing is
+    std::string Status();
+    /// Puts both on the page, and the settings a calibration has changed
+    void ShowState();
 }

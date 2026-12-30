@@ -8,6 +8,7 @@
 
 #include "bundle.hpp"
 #include "hands.hpp"
+#include "human.hpp"
 #include "physics.hpp"
 #include "settings.hpp"
 
@@ -38,38 +39,6 @@ static bool Fine(Vec v) { return std::isfinite(v.x) && std::isfinite(v.y) && std
 
 
 static float Angle(Quat a, Quat b) { a = Unit(a); b = Unit(b); return 2 * std::acos(std::min(1.f, std::abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w))); }
-
-/// A human out of highsaber.txt, and the lines about it that say what HighSaber makes of it
-static std::pair<Figure, std::vector<std::vector<float>>> ReadHuman(char const* file) {
-    Figure figure;
-    std::vector<std::vector<float>> says;
-    std::ifstream in(file);
-    std::string line;
-    static char const* const names[] = {"hips", "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftHand", "rightHand", "leftToes", "rightToes"};
-    while (std::getline(in, line)) {
-        std::istringstream words(line);
-        std::string kind, name;
-        words >> kind;
-        if (kind == "node") words >> name;
-        std::vector<float> v;
-        for (float one; words >> one;) v.push_back(one);
-        if (kind == "node") {
-            int const i = int(figure.joints.size());
-            figure.joints.push_back({{}, name, int(v[0]), {v[1], v[2], v[3]}, Unit(Quat{v[4], v[5], v[6], v[7]}), 1});
-            for (int b = 0; b < HumanCount; b++) if (name == names[b]) figure.bones[b] = i;
-            // Only the knuckles: these hands are closed in the mesh, and have no finger bones to close
-            for (int k = 0; k < 2; k++) { if (name == (k ? "rightIndex" : "leftIndex")) figure.fingers[k][3] = i; if (name == (k ? "rightLittle" : "leftLittle")) figure.fingers[k][12] = i; }
-        } else if (kind == "mesh") {
-            Skin skin;
-            skin.bones = {int(v[0])}; skin.binds.emplace_back(); std::copy(v.begin() + 1, v.begin() + 13, skin.binds[0].begin());
-            figure.skins.push_back(std::move(skin));
-        } else if (kind == "point") {
-            auto& skin = figure.skins.back();
-            skin.points.push_back({v[0], v[1], v[2]}); skin.joints.push_back({}); skin.weights.push_back({1, 0, 0, 0});
-        } else { v.insert(v.begin(), kind == "grip" ? 0.f : kind == "eyes" ? 1.f : 2.f); says.push_back(std::move(v)); }
-    }
-    return {figure, says};
-}
 
 int main(int count, char** given) {
     {
@@ -204,10 +173,10 @@ int main(int count, char** given) {
         small.skins.clear();
         CHECK(small.Measure() && !small.arms[0].measured);
         Settings mine;
-        mine.fit = true; mine.height = 182; mine.waist = 33; mine.arms = ArmsBy::Length; mine.arm = 58;
+        mine.fit = true; mine.height = 182; mine.waist = 70; mine.arms = ArmsBy::Length; mine.arm = 58;
         float const scale = FitScale(small, mine), longer = FitArm(small, 1, mine, scale), whole = (small.arms[1].lengths[0] + small.arms[1].lengths[1]) * scale;
         CHECK(std::abs(small.eyes * scale - 1.82f * .936f) < 1e-3f && std::abs(whole * longer - .58f) < 1e-3f);
-        CHECK(std::abs(small.waist * scale * FitWaist(small, mine, scale) - .33f) < 1e-3f);
+        CHECK(std::abs(small.waist * scale * FitWaist(small, mine, scale) - .7f) < 1e-3f);
         // By height and by an arm span that is the same, arms are as long
         mine.arms = ArmsBy::Height; float const tall = FitArm(small, 0, mine, scale);
         mine.arms = ArmsBy::Span; mine.span = 182; CHECK(std::abs(FitArm(small, 0, mine, scale) - tall) < 1e-5f);
@@ -221,14 +190,33 @@ int main(int count, char** given) {
         CHECK(Length(Unit(Rotate(front.upper, {1, 0, 0})) - Unit(front.elbow - joint)) < 1e-3f && Length(Unit(Rotate(front.lower, {1, 0, 0})) - Unit(front.wrist - front.elbow)) < 1e-3f && front.elbow.y < joint.y);
     }
     {
+        // Measuring arms: what counts is the longest they were while held out to both sides
+        auto measure = [](auto&& hands) {
+            Calibration made;
+            for (int i = 0; ; i++) { auto const [left, right] = hands(i / 72.f); if (auto const now = made.Move({0, 1.6f, 0}, left, right, 1 / 72.f); now >= Calibration::Done) return std::pair{now, made}; }
+        };
+        using Hand = std::optional<Vec>;
+        auto const [well, made] = measure([](float t) { float const out = t < 4 ? .3f : .74f + .01f * std::sin(t * 9); return std::pair{Hand{{-out, 1.4f, .05f}}, t > 5 && t < 5.1f ? Hand{} : Hand{{out, 1.45f, 0}}}; });
+        Settings mine; mine.height = 160;
+        made.Into(mine);
+        CHECK(well == Calibration::Done && std::abs(mine.span - 171) <= 2 && std::abs(mine.arm - 55) <= 1 && mine.arms == ArmsBy::Length && mine.height == 160);
+        // Hanging down, both in front, one that isn't tracked, or too close to be arms that are straight
+        CHECK(measure([](float) { return std::pair{Hand{{-.4f, .8f, 0}}, Hand{{.4f, .8f, 0}}}; }).first == Calibration::Missed);
+        CHECK(measure([](float) { return std::pair{Hand{{-.3f, 1.4f, .6f}}, Hand{{.3f, 1.4f, .6f}}}; }).first == Calibration::Missed);
+        CHECK(measure([](float) { return std::pair{Hand{}, Hand{{.7f, 1.4f, 0}}}; }).first == Calibration::Missed);
+        CHECK(measure([](float) { return std::pair{Hand{{-.35f, 1.4f, 0}}, Hand{{.35f, 1.4f, 0}}}; }).first == Calibration::Missed);
+    }
+    {
         // Settings: what is written is read again, older files keep what they had, and nonsense changes nothing
-        Settings mine; mine.jiggle = .5f; mine.hands = mine.fit = true; mine.height = 163; mine.waist = 28; mine.arms = ArmsBy::Span; mine.arm = 51; mine.span = 161;
+        Settings mine; mine.jiggle = .5f; mine.hands = mine.fit = true; mine.height = 163; mine.waist = 71; mine.arms = ArmsBy::Span; mine.arm = 51; mine.span = 161;
         std::istringstream in(WriteSettings(mine));
         auto const read = ParseSettings(in);
         CHECK(WriteSettings(read) == WriteSettings(mine) && read.hands && read.fit && read.arms == ArmsBy::Span && read.height == 163);
+        std::istringstream across("waistaround=91\nwaist=40\n"), before("waist=33\n");
+        CHECK(ParseSettings(across).waist == 91 && ParseSettings(before).waist == 91);
         std::istringstream old("# old\r\nhands=on\r\nlonger=on\r\njiggle=1.5\r\nreplays=off\r\nheight=nan\r\nwaist=\r\narm=9000\r\n");
         auto const was = ParseSettings(old);
-        CHECK(!was.hands && !was.fit && was.jiggle == 1.5f && !was.replays && was.height == 170 && was.waist == 30 && was.arm == ArmRange.most);
+        CHECK(!was.hands && !was.fit && was.jiggle == 1.5f && !was.replays && was.height == 170 && was.waist == 80 && was.arm == ArmRange.most);
     }
     {
         // An arm reaches a place it can, and keeps its lengths; one too far stays as long as it is
@@ -302,7 +290,7 @@ int main(int count, char** given) {
             if (auto const* figure = physics.figure.get()) {
                 Settings mine;
                 float const scale = FitScale(*figure, mine);
-                std::printf("   eyes %.3f up, waist %.3f wide; for a player of 170 cm: %.2f times as large, waist %.2f times as wide\n", figure->eyes, figure->waist, scale, FitWaist(*figure, mine, scale));
+                std::printf("   eyes %.3f up, waist %.3f around; for a player of 170 cm: %.2f times as large, waist %.2f times as large\n", figure->eyes, figure->waist, scale, FitWaist(*figure, mine, scale));
                 for (int k = 0; k < 2; k++) {
                     auto const& arm = figure->arms[k];
                     std::printf("   %s hand: fist %s, %zu finger bones close, %zu twist bones, wrist %.3f %.3f %.3f from the saber, arm %.3f long, %.2f times that for the player\n", k ? "right" : "left", arm.measured ? "measured" : "not measured", arm.fist.size(), arm.twists.size(), arm.grip.x, arm.grip.y, arm.grip.z, arm.lengths[0] + arm.lengths[1], FitArm(*figure, k, mine, scale));

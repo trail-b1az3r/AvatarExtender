@@ -1,6 +1,7 @@
 #pragma once
 // What the player chose, and what the player's body makes of an avatar. Works without the game.
 #include <istream>
+#include <optional>
 #include <string>
 
 #include "figure.hpp"
@@ -19,7 +20,8 @@ namespace AvatarExtender {
         bool hands = false;
         /// The avatar as large as the player
         bool fit = false;
-        float height = 170, waist = 30;
+        /// The waist is all around
+        float height = 170, waist = 80;
         ArmsBy arms = ArmsBy::Height;
         /// From the shoulder to the wrist, and from fingertip to fingertip with both arms out
         float arm = 55, span = 170;
@@ -29,7 +31,7 @@ namespace AvatarExtender {
     };
     /// What a setting can be, at least and at most
     struct Range { float least, most; };
-    constexpr Range HeightRange{100, 230}, WaistRange{15, 70}, ArmRange{30, 90}, SpanRange{100, 240};
+    constexpr Range HeightRange{100, 230}, WaistRange{40, 180}, ArmRange{30, 90}, SpanRange{100, 240};
 
     Settings ParseSettings(std::istream& in);
     std::string WriteSettings(Settings const& settings);
@@ -38,6 +40,23 @@ namespace AvatarExtender {
     float FitScale(Figure const& figure, Settings const& settings);
     /// How much longer than made an arm has to be then, so that it is as long as the player's
     float FitArm(Figure const& figure, int side, Settings const& settings, float scale);
-    /// How much wider the hips and the waist
+    /// How much larger the hips and the waist
     float FitWaist(Figure const& figure, Settings const& settings, float scale);
+
+    /// Measures the player's arms while they are stretched out to both sides, by where the controllers are. It only says how long they are.
+    class Calibration {
+    public:
+        static constexpr float READY = 3, HOLD = 3;
+        enum State { Waiting, Measuring, Done, Missed };
+        /// On by some seconds. Hands are nothing while a controller isn't tracked.
+        State Move(Vec head, std::optional<Vec> left, std::optional<Vec> right, float seconds);
+        /// Seconds until the state changes
+        float Left() const { return time < READY ? READY - time : READY + HOLD - time; }
+        /// Once done: the arms as they are now known in the settings, which are otherwise left as they are
+        void Into(Settings& settings) const;
+    private:
+        float time = 0, span = 0;
+        std::vector<float> seen;
+        int frames = 0;
+    };
 }

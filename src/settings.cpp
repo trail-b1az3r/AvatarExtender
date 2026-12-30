@@ -8,12 +8,15 @@ namespace AvatarExtender {
     // The eyes are this far up a person, and from the shoulder to the wrist is about a third of that, as in HighSaber's replay viewer.
     // A person's arms reach about as far to both sides as the person is tall, so the same share is right for the span.
     static constexpr float EYES = .936f, ARM = .345f * EYES;
+    // Controllers are held this share of the way from fingertip to fingertip: fingers go on for about a fifteenth of a person's height behind a handle
+    static constexpr float HELD = .87f;
 
     Settings ParseSettings(std::istream& in) {
         Settings made;
         auto on = [](std::string const& value) { return !(value == "off" || value == "0" || value == "false" || value == "no"); };
         auto number = [](std::string const& value, Range range, float& into) { try { float const read = std::stof(value); if (std::isfinite(read)) into = std::clamp(read, range.least, range.most); } catch (...) {} };
         std::string line;
+        bool around = false;
         while (std::getline(in, line)) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
             auto const is = line.find('=');
@@ -24,7 +27,9 @@ namespace AvatarExtender {
             else if (key == "handcorrection") made.hands = on(value);
             else if (key == "fit") made.fit = on(value);
             else if (key == "height") number(value, HeightRange, made.height);
-            else if (key == "waist") number(value, WaistRange, made.waist);
+            else if (key == "waistaround") { number(value, WaistRange, made.waist); around = true; }
+            // Version 1.3.1 had it from side to side
+            else if (key == "waist" && !around) { float across = made.waist / AROUND; number(value, {15, 70}, across); made.waist = std::round(across * AROUND); }
             else if (key == "arms") made.arms = value == "length" ? ArmsBy::Length : value == "span" ? ArmsBy::Span : ArmsBy::Height;
             else if (key == "arm") number(value, ArmRange, made.arm);
             else if (key == "span") number(value, SpanRange, made.span);
@@ -46,8 +51,8 @@ namespace AvatarExtender {
             "# The avatar as large as you, by the lengths below in centimeters\n"
             "fit=" + on(s.fit) + "\n"
             "height=" + number(s.height) + "\n"
-            "# How wide your waist is from side to side, not around\n"
-            "waist=" + number(s.waist) + "\n"
+            "# All around your waist\n"
+            "waistaround=" + number(s.waist) + "\n"
             "# Where the length of your arms comes from: height, length (the line arm) or span (the line span)\n"
             "arms=" + (s.arms == ArmsBy::Length ? "length" : s.arms == ArmsBy::Span ? "span" : "height") + "\n"
             "# From the shoulder to the wrist\n"
@@ -69,5 +74,30 @@ namespace AvatarExtender {
         float const wide = figure.waist * scale;
         // Hips that get larger than this no longer look like the avatar's
         return wide > 1e-5f ? std::clamp(settings.waist / 100 / wide, .6f, 1.6f) : 1;
+    }
+
+    Calibration::State Calibration::Move(Vec head, std::optional<Vec> left, std::optional<Vec> right, float seconds) {
+        time += seconds;
+        if (time < READY) return Waiting;
+        if (time < READY + HOLD) {
+            frames++;
+            if (!left || !right) return Measuring;
+            Vec a = *left - head, b = *right - head;
+            // Out to both sides, about as high as the shoulders
+            bool const high = std::abs(a.y + .2f) < .35f && std::abs(b.y + .2f) < .35f;
+            a.y = b.y = 0;
+            if (high && Length(a) > .3f && Length(b) > .3f && Dot(Unit(a), Unit(b)) < -.85f) seen.push_back(Length(*left - *right));
+            return Measuring;
+        }
+        if (seen.size() < 10 || int(seen.size()) * 3 < frames) return Missed;
+        // The longest they were, without the few moments when a controller was lost
+        std::sort(seen.begin(), seen.end());
+        span = seen[size_t(double(seen.size() - 1) * .9)] * 100 / HELD;
+        return span >= SpanRange.least && span <= SpanRange.most ? Done : Missed;
+    }
+    void Calibration::Into(Settings& settings) const {
+        settings.arms = ArmsBy::Length;
+        settings.span = std::round(span);
+        settings.arm = std::clamp(std::round(span * ARM), ArmRange.least, ArmRange.most);
     }
 }
