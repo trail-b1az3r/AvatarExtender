@@ -63,6 +63,8 @@ namespace AvatarExtender {
         BSML::Register::RegisterSettingsMenu("AvatarExtender", [](HMUI::ViewController* self, bool first, bool, bool) {
             if (first) {
                 auto* rows = BSML::Lite::CreateScrollableSettingsContainer(self->get_transform())->get_transform().ptr();
+                auto* share = BSML::Lite::CreateToggle(rows, "Share avatars in multiplayer", Chosen().share, [](bool on) { With([&](Settings& s) { s.share = on; }); });
+                BSML::Lite::AddHoverHint(share, "Sends your avatar to other players with AvatarExtender, and shows theirs instead of the game's figures");
                 auto* hands = BSML::Lite::CreateToggle(rows, "Hand correction", Chosen().hands, [](bool on) { With([&](Settings& s) { s.hands = on; }); });
                 BSML::Lite::AddHoverHint(hands, "Closes the avatar's hands around the saber handles, the way HighSaber's replay viewer does");
                 auto* fit = BSML::Lite::CreateToggle(rows, "Scale avatar to my body", Chosen().fit, [](bool on) { With([&](Settings& s) { s.fit = on; }); Show(); });

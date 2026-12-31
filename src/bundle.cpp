@@ -246,6 +246,11 @@ namespace AvatarExtender {
         return ReadBundle(std::move(bytes), kinds);
     }
 
+    std::vector<uint8_t> BundleOf(std::vector<uint8_t> bytes) {
+        if (bytes.size() >= 4 && bytes[0] == 'P' && bytes[1] == 'K') return FromZip(bytes);
+        return bytes;
+    }
+
     std::map<int64_t, Object> ReadBundle(std::vector<uint8_t> bytes, std::vector<int32_t> const& kinds) {
         Bytes head{bytes.data(), bytes.size(), 0, true};
         if (bytes.size() < 64 || head.Word() != "UnityFS") throw std::runtime_error("this isn't a Unity bundle");

@@ -16,6 +16,8 @@ namespace AvatarExtender {
         float jiggle = 1;
         /// In replays, the avatar where the player was, and the replay's own figure hidden
         bool replays = true;
+        /// In multiplayer, the avatar sent to other players with this mod, and theirs shown
+        bool share = true;
         /// Hands on the sabers as HighSaber's replay viewer puts them there
         bool hands = false;
         /// The avatar as large as the player

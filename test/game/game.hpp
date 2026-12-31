@@ -78,6 +78,8 @@ namespace UnityEngine {
         AvatarExtender::Vec In(AvatarExtender::Vec v) const { if (parent) v = parent->In(v); v = AvatarExtender::Rotate(AvatarExtender::Back(turn), v - at); return {v.x / size.x, v.y / size.y, v.z / size.z}; }
         AvatarExtender::Quat Turned() const { return parent ? parent->Turned() * turn : turn; }
         float Size() const { return size.x * (parent ? parent->Size() : 1); }
+        GameObject* owner = nullptr;
+        UnityW<GameObject> get_gameObject() { return owner; }
 
         StringW get_name() { return name; }
         UnityW<Transform> get_parent() { return parent; }
