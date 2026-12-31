@@ -5,3 +5,14 @@
 /ndkpath.txt
 /mod.json
 /AvatarExtender-b*.qmod
+
+# QPM2
+extern/
+build/
+qpm.settings.json
+toolchain.json
+ndkpath.txt
+mod.json
+*.qmod
+!cmake/qpm2.cmake
+!CMakeLists.txt

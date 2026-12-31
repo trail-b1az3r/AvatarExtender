@@ -12,16 +12,17 @@
 #include "UnityEngine/GameObject.hpp"
 #include "UnityEngine/Transform.hpp"
 #include "UnityEngine/UI/Button.hpp"
-#include "bsml/shared/BSML-Lite.hpp"
-#include "bsml/shared/BSML.hpp"
+#include "beatsaber-hook/safeptr.hpp"
+#include "bsml/BSML-Lite.hpp"
+#include "bsml/BSML.hpp"
 
 namespace AvatarExtender {
     static std::array<std::string_view, 3> Ways{"From height", "Arm length", "Arm span"};
     /// The rows that only count with some choices
-    static SafePtrUnity<UnityEngine::GameObject> body[4], arms[2];
-    static SafePtrUnity<HMUI::CurvedTextMeshPro> status, calibrated;
-    static SafePtrUnity<BSML::IncrementSetting> lengths[2];
-    static SafePtrUnity<BSML::DropdownListSetting> ways;
+    static safe_ptr<UnityEngine::GameObject*> body[4], arms[2];
+    static safe_ptr<HMUI::CurvedTextMeshPro*> status, calibrated;
+    static safe_ptr<BSML::IncrementSetting*> lengths[2];
+    static safe_ptr<BSML::DropdownListSetting*> ways;
 
     template <typename F> static void With(F&& change) { Settings chosen = Chosen(); change(chosen); Choose(chosen); }
 

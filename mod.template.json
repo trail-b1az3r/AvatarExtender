@@ -1,17 +1,17 @@
 {
   "$schema": "https://raw.githubusercontent.com/Lauriethefish/QuestPatcher.QMod/main/QuestPatcher.QMod/Resources/qmod.schema.json",
   "_QPVersion": "0.1.1",
-  "name": "${mod_name}",
+  "name": "AvatarExtender",
   "id": "${mod_id}",
   "author": "HighSaber",
   "version": "${version}",
   "modloader": "Scotland2",
-  "packageId": "com.beatgames.beatsaber",
-  "packageVersion": "1.40.8_7379",
+  "packageId": "${game_id}",
+  "packageVersion": "${game_version}",
   "description": "For the CustomAvatars mod, with any of its avatars: hands closed around the sabers and avatars scaled to your body if you want that, avatars that stand where the player was in replays, hair, skirts and tails that swing as their makers set up with Dynamic Bone, and breasts that jiggle.",
   "dependencies": [],
   "lateModFiles": [
-    "${binary}"
+    "libavatarextender.so"
   ],
   "libraryFiles": [],
   "fileCopies": []

@@ -14,5 +14,5 @@ if [ "$built" != "$version" ]; then echo "::error::The build is version $built, 
 notes=$(awk -v version="$version" '/^## /{ on = $2 == version; next } on' CHANGELOG.md)
 more=()
 if [ -z "${notes//[[:space:]]/}" ]; then echo "::warning::CHANGELOG.md says nothing about $version, so GitHub lists the changes"; notes=; more=(--generate-notes); fi
-printf 'For Beat Saber 1.40.8 on Quest, with the CustomAvatars mod installed. Install `%s` with your mod manager.\n%s\n' "$file" "$notes" > notes.md
-gh release create "$tag" "$file" --verify-tag --title "AvatarExtender $BUILD ($version) for Beat Saber 1.40.8" --notes-file notes.md ${more[@]+"${more[@]}"}
+printf 'For Beat Saber 1.47.0 on Quest, with the CustomAvatars mod installed. Install `%s` with your mod manager.\n%s\n' "$file" "$notes" > notes.md
+gh release create "$tag" "$file" --verify-tag --title "AvatarExtender $BUILD ($version) for Beat Saber 1.47.0" --notes-file notes.md ${more[@]+"${more[@]}"}

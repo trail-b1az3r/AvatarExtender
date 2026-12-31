@@ -28,18 +28,18 @@
 #include "UnityEngine/Transform.hpp"
 #include "UnityEngine/Vector3.hpp"
 #include "UnityEngine/XR/XRNode.hpp"
-#include "beatsaber-hook/shared/config/config-utils.hpp"
-#include "beatsaber-hook/shared/utils/hooking.hpp"
-#include "beatsaber-hook/shared/utils/il2cpp-functions.hpp"
-#include "beatsaber-hook/shared/utils/logging.hpp"
-#include "custom-types/shared/delegate.hpp"
-#include "custom-types/shared/macros.hpp"
-#include "custom-types/shared/register.hpp"
+#include "beatsaber-hook/config.hpp"
+#include "beatsaber-hook/hooking.hpp"
+#include "beatsaber-hook/safeptr.hpp"
+#include "beatsaber-hook/utils.hpp"
+#include "custom-types/delegate.hpp"
+#include "custom-types/macros.hpp"
+#include "custom-types/register.hpp"
 #include "hands.hpp"
 #include "menu.hpp"
 #include "physics.hpp"
 #include "settings.hpp"
-#include "scotland2/shared/modloader.h"
+#include "scotland2/modloader.h"
 
 namespace fs = std::filesystem;
 static constexpr auto logger = Paper::ConstLoggerContext(MOD_ID);
@@ -53,7 +53,7 @@ DECLARE_CLASS_CODEGEN(AvatarExtender, Mover, UnityEngine::MonoBehaviour) {
 DEFINE_TYPE(AvatarExtender, Mover);
 
 namespace AvatarExtender {
-    using Held = SafePtrUnity<UnityEngine::Transform>;
+    using Held = safe_ptr<UnityEngine::Transform*>;
 
     /// A human body: its head, which is put where the player's was in replays, and what is moved for its size and its hands
     struct Body {
@@ -105,11 +105,11 @@ namespace AvatarExtender {
     static std::shared_ptr<Reading> reading;
     static Settings settings;
     static std::vector<Changed> changed;
-    static SafePtrUnity<GlobalNamespace::PlayerTransforms> player;
-    static SafePtrUnity<GlobalNamespace::Saber> sabers[2];
+    static safe_ptr<GlobalNamespace::PlayerTransforms*> player;
+    static safe_ptr<GlobalNamespace::Saber*> sabers[2];
     /// The hands outside of songs, where the menu's pointers stick out of them as sabers do
-    static SafePtrUnity<GlobalNamespace::VRController> controllers[2];
-    static SafePtrUnity<UnityEngine::GameObject> replayFigure;
+    static safe_ptr<GlobalNamespace::VRController*> controllers[2];
+    static safe_ptr<UnityEngine::GameObject*> replayFigure;
     static fs::path worn;
     static fs::file_time_type wornSince;
     static bool failed = false;
@@ -134,7 +134,7 @@ namespace AvatarExtender {
     /// The file of the avatar that is worn: the mod notes its name in settings.txt. Nothing when none is.
     static fs::path Worn() {
         static fs::path const folder = [] {
-            fs::path own = fs::path(getDataDir(modInfo)).lexically_normal();
+            fs::path own = fs::path(get_data_dir(modInfo)).lexically_normal();
             if (!own.has_filename()) own = own.parent_path();
             return own.parent_path() / "CustomAvatars";
         }();
@@ -146,7 +146,7 @@ namespace AvatarExtender {
         return folder / "Avatars" / name;
     }
 
-    static fs::path SettingsFile() { return fs::path(getDataDir(modInfo)) / "settings.txt"; }
+    static fs::path SettingsFile() { return fs::path(get_data_dir(modInfo)) / "settings.txt"; }
     static void SaveSettings() {
         fs::path const file = SettingsFile();
         std::error_code error;
@@ -198,7 +198,7 @@ namespace AvatarExtender {
     static std::string KeyOf(Path const& path) { std::string key; for (auto const& step : path) { key += step.name; key += '/'; } return key; }
     static std::optional<std::string> KeyOf(UnityEngine::Transform* bone, UnityEngine::Transform* root) {
         std::vector<std::string> names;
-        for (int deep = 0; bone && bone != root; deep++) { if (deep > 200) return std::nullopt; names.push_back(bone->get_name()); bone = bone->get_parent().unsafePtr(); }
+        for (int deep = 0; bone && bone != root; deep++) { if (deep > 200) return std::nullopt; names.push_back(bone->get_name()); bone = bone->get_parent().unsafe_ptr(); }
         if (!bone) return std::nullopt;
         std::string key;
         for (auto at = names.rbegin(); at != names.rend(); at++) { key += *at; key += '/'; }
@@ -385,7 +385,7 @@ namespace AvatarExtender {
     /// The things of the game that say where the player is: found again twice a second while they are missing
     static void LookAround() {
         if (!player) player = UnityEngine::Object::FindObjectOfType<GlobalNamespace::PlayerTransforms*>();
-        if (settings.replays && !replayFigure) replayFigure = UnityEngine::GameObject::Find("ReplayCustomAvatar").unsafePtr();
+        if (settings.replays && !replayFigure) replayFigure = UnityEngine::GameObject::Find("ReplayCustomAvatar").unsafe_ptr();
         if (!settings.Human() || !rig->body->figure) return;
         if (!sabers[0] || !sabers[1]) for (auto saber : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::Saber*>()) {
             if (!saber) continue;
@@ -696,7 +696,7 @@ namespace AvatarExtender {
 
 MAKE_HOOK_MATCH(MenuShown, &GlobalNamespace::MainMenuViewController::DidActivate, void, GlobalNamespace::MainMenuViewController* self, bool first, bool added, bool screens) {
     MenuShown(self, first, added, screens);
-    static SafePtrUnity<UnityEngine::GameObject> own;
+    static safe_ptr<UnityEngine::GameObject*> own;
     if (own) return;
     // AvatarExtender was called DynamicBones before. Both at once would swing the same hair twice
     if (auto old = UnityEngine::GameObject::Find("DynamicBones")) { old->SetActive(false); logger.warn("DynamicBones is installed too: it is switched off. AvatarExtender does what it did."); }
@@ -712,7 +712,7 @@ extern "C" __attribute__((visibility("default"))) void setup(CModInfo* info) noe
 }
 
 extern "C" __attribute__((visibility("default"))) void late_load() noexcept {
-    il2cpp_functions::Init();
+    i2c::functions::initialize();
     custom_types::Register::AutoRegister();
     AvatarExtender::ReadSettings();
     AvatarExtender::AddMenu();
