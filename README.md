@@ -1,6 +1,6 @@
 # AvatarExtender
 
-A mod for Beat Saber 1.40.8 on Quest that works beside the CustomAvatars mod, which has to be installed. It also needs BSML, which mod installers get on their own.
+A mod for Beat Saber 1.47.0 on Quest that works beside the CustomAvatars mod, which has to be installed. It also needs BSML, which mod installers get on their own.
 
 ## What it does
 
@@ -42,7 +42,7 @@ They are kept in `settings.txt` in the mod's folder (`ModData/com.beatgames.beat
 
 `build.sh` builds `AvatarExtender-b<BUILD>.qmod`, where `BUILD` is the build's number. CI gives each build its run number, so its downloads are AvatarExtender-b1, -b2 and so on.
 
-To release a version, set it in `qpm.json` and `qpm.shared.json`, describe it in `CHANGELOG.md`, and once that is on `main`, push its tag: `git tag v1.3.3 && git push origin v1.3.3`. CI builds and tests that commit and publishes the release with its `.qmod`. It stops when the tag isn't the version in `qpm.json`, and leaves a release that is there already alone.
+To release a version, set it in `qpm2.json`, describe it in `CHANGELOG.md`, and once that is on `main`, push its tag: `git tag v1.3.3 && git push origin v1.3.3`. CI builds and tests that commit and publishes the release with its `.qmod`. It stops when the tag isn't the version in `qpm2.json`, and leaves a release that is there already alone.
 
 `test/run.sh some.avatar` tests the parts that don't need the game, such as the swinging, the jiggle, the hands and the sizes. It also says what is set up in an avatar. `test/highsaber.txt` holds poses that HighSaber's own code made, which the hands have to match; `test/highsaber.mjs` writes it. `src/main.cpp` runs in a stand-in for the game (`test/game/game.hpp`) with the avatar's bones, two sabers and a mod that poses the avatar first. That isn't CustomAvatars itself, and `src/menu.cpp` can't be tested without a headset.
 

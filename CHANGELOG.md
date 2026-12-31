@@ -2,6 +2,11 @@
 
 The section of a version becomes the text of its release.
 
+## 1.3.3
+
+- For Beat Saber 1.47.0. Use 1.3.2 on 1.40.8. It needs CustomAvatars for 1.47.0.
+- This version hasn't been tried in a headset yet.
+
 ## 1.3.2
 
 ### New

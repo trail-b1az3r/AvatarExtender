@@ -18,7 +18,7 @@
 struct CModInfo {};
 namespace modloader { struct ModInfo { char const *id, *version; int code; CModInfo to_c() const { return {}; } }; }
 inline std::string dataDir;
-inline std::string getDataDir(modloader::ModInfo const&) { return dataDir; }
+inline std::string get_data_dir(modloader::ModInfo const&) { return dataDir; }
 namespace Paper {
     struct ConstLoggerContext {
         constexpr ConstLoggerContext(char const*) {}
@@ -28,21 +28,30 @@ namespace Paper {
     };
     struct Logger { static void RegisterFileContextId(char const*) {} };
 }
-namespace il2cpp_functions { inline void Init() {} }
+namespace i2c::functions { inline void initialize() {} }
 
 /// A name or text of the game's
 struct StringW : std::string { using std::string::string; StringW(std::string s) : std::string(std::move(s)) {} };
 
 /// What the game gives and what the mod keeps
-template <typename T> struct SafePtrUnity {
+template <typename T> struct UnityW {
     T* p = nullptr;
-    SafePtrUnity(T* p = nullptr) : p(p) {}
+    UnityW(T* p = nullptr) : p(p) {}
     T* ptr() const { return p; }
-    T* unsafePtr() const { return p; }
+    T* unsafe_ptr() const { return p; }
     T* operator->() const { return p; }
     operator T*() const { return p; }
 };
-template <typename T> using UnityW = SafePtrUnity<T>;
+/// Unlike in the game, copies don't share what they keep: main.cpp only gives them things, never each other
+template <typename T> struct safe_ptr;
+template <typename T> struct safe_ptr<T*> {
+    T* p = nullptr;
+    safe_ptr() = default;
+    safe_ptr(T* const& p) : p(p) {}
+    T* ptr() const { return p; }
+    T* operator->() const { return p; }
+    operator bool() const { return p; }
+};
 
 namespace UnityEngine {
     struct Vector3 { float x, y, z; };
@@ -55,8 +64,8 @@ namespace UnityEngine {
         virtual ~Object() = default;
         int GetInstanceID() { return int(std::find(all.begin(), all.end(), this) - all.begin()); }
         template <typename T> static T Every(std::vector<T>& into) { for (auto* one : all) if (auto* it = dynamic_cast<T>(one)) into.push_back(it); return into.empty() ? nullptr : into[0]; }
-        template <typename T> static std::remove_pointer_t<T>* FindObjectOfType() { std::vector<T> found; return Every(found); }
-        template <typename T> static std::vector<UnityW<std::remove_pointer_t<T>>> FindObjectsOfType() { std::vector<T> found; Every(found); return {found.begin(), found.end()}; }
+        template <typename T> static T FindObjectOfType() { std::vector<T> found; return Every(found); }
+        template <typename T> static std::vector<T> FindObjectsOfType() { std::vector<T> found; Every(found); return found; }
         template <typename T> static void DontDestroyOnLoad(T*) {}
     };
     struct GameObject : Object {
