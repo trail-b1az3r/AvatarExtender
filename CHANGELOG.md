@@ -2,6 +2,11 @@
 
 The section of a version becomes the text of its release.
 
+## Unreleased
+
+### Fixed
+- **Multiplayer:** the avatar could jump to another player's head, and with hand correction its hands could go to another player's sabers, because the mod took the first player and the last sabers it found. It now takes your own: the head the camera is at, and the sabers and controllers nearest to it. They are looked for again twice a second, as players join and leave.
+
 ## 1.3.3
 
 - For Beat Saber 1.47.0. Use 1.3.2 on 1.40.8. It needs CustomAvatars for 1.47.0.
