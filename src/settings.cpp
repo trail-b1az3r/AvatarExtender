@@ -24,6 +24,7 @@ namespace AvatarExtender {
             std::string const key = line.substr(0, is), value = line.substr(is + 1);
             if (key == "jiggle") number(value, {0, 2}, made.jiggle);
             else if (key == "replays") made.replays = on(value);
+            else if (key == "share") made.share = on(value);
             else if (key == "handcorrection") made.hands = on(value);
             else if (key == "fit") made.fit = on(value);
             else if (key == "height") number(value, HeightRange, made.height);
@@ -46,6 +47,8 @@ namespace AvatarExtender {
             "jiggle=" + number(s.jiggle) + "\n"
             "# In replays, the avatar where the player was instead of where the camera is, and the replay's own figure hidden\n"
             "replays=" + on(s.replays) + "\n"
+            "# In multiplayer, your avatar sent to other players with this mod, and theirs shown instead of the game's figures\n"
+            "share=" + on(s.share) + "\n"
             "# Hands closed around the sabers' handles, and arms that reach there, as in HighSaber's replay viewer\n"
             "handcorrection=" + on(s.hands) + "\n"
             "# The avatar as large as you, by the lengths below in centimeters\n"

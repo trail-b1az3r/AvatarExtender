@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-[ -d extern/includes ] || qpm restore
+# The second time for MultiplayerCore 1.6.8, as in .github/workflows/build.yml
+[ -d extern/includes ] || qpm restore || qpm restore
 # qpm only writes it while restoring
 # The mod's own version, under "info", not the version of qpm.json's format above it
 version=$(sed -n 's/^    "version": "\(.*\)",/\1/p' qpm.json | head -n 1)

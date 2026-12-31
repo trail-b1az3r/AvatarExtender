@@ -33,6 +33,9 @@ namespace AvatarExtender {
     std::map<int64_t, Object> ReadBundle(std::filesystem::path const& file, std::vector<int32_t> const& kinds);
     std::map<int64_t, Object> ReadBundle(std::vector<uint8_t> bytes, std::vector<int32_t> const& kinds);
 
+    /// The Unity bundle itself: what is inside of a .qavatar's zip, or the bytes as they are
+    std::vector<uint8_t> BundleOf(std::vector<uint8_t> bytes);
+
     std::vector<uint8_t> UnpackLz4(uint8_t const* from, size_t packed, size_t size);
     std::vector<uint8_t> UnpackLzma(uint8_t const* from, size_t packed, size_t size);
     /// Deflate without a header, as zips have it
