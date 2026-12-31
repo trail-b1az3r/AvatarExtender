@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -372,25 +373,64 @@ namespace AvatarExtender {
         return {From(of->get_position()), From(of->get_rotation()), s.x};
     }
 
-    static void FindHands() {
-        if (controllers[0] && controllers[1] && controllers[0]->get_isActiveAndEnabled() && controllers[1]->get_isActiveAndEnabled()) return;
-        for (auto controller : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::VRController*>()) {
-            if (!controller || !controller->get_isActiveAndEnabled()) continue;
-            auto const node = controller->get_node();
-            if (node == UnityEngine::XR::XRNode::LeftHand) controllers[0] = controller;
-            else if (node == UnityEngine::XR::XRNode::RightHand) controllers[1] = controller;
-        }
+    /// Where the camera is, or nothing
+    static std::optional<Vec> Seen() {
+        auto camera = UnityEngine::Camera::get_main();
+        if (!camera) return std::nullopt;
+        return From(camera->get_transform()->get_position());
     }
 
-    /// The things of the game that say where the player is: found again twice a second while they are missing
+    /// In multiplayer every player has PlayerTransforms, sabers and hands of their own. The player's own are the ones whose head the camera is,
+    /// or else the nearest to it. A replay has one player only, whose head isn't at the camera.
+    static void FindPlayer() {
+        auto camera = UnityEngine::Camera::get_main();
+        UnityEngine::Transform* seen = camera ? camera->get_transform().ptr() : nullptr;
+        GlobalNamespace::PlayerTransforms* best = nullptr;
+        float nearest = std::numeric_limits<float>::infinity();
+        for (auto one : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::PlayerTransforms*>()) {
+            if (!one || !one->get_isActiveAndEnabled()) continue;
+            auto head = one->_headTransform;
+            if (head && seen && head.ptr() == seen) { best = one; break; }
+            float const far = head && seen ? Length(From(head->get_position()) - From(seen->get_position())) : std::numeric_limits<float>::max();
+            if (!best || far < nearest) { best = one; nearest = far; }
+        }
+        if (best && (!player || best != player.ptr())) player = best;
+    }
+
+    /// Where the player's own hands should be near: their head, or the camera
+    static std::optional<Vec> Near() {
+        if (player && player->_headTransform) return From(player->_headTransform->get_position());
+        return Seen();
+    }
+
+    /// Of each kind, the one nearest to where the player is
+    template <typename T, typename Side> static void Nearest(safe_ptr<T*> (&into)[2], Side side) {
+        auto const near = Near();
+        T* best[2]{};
+        float nearest[2]{};
+        for (auto one : UnityEngine::Object::FindObjectsOfType<T*>()) {
+            if (!one || !one->get_isActiveAndEnabled()) continue;
+            int const k = side(one);
+            if (k < 0) continue;
+            float const far = near ? Length(From(one->get_transform()->get_position()) - *near) : 0;
+            if (!best[k] || far < nearest[k]) { best[k] = one; nearest[k] = far; }
+        }
+        for (int k = 0; k < 2; k++) if (best[k] && (!into[k] || best[k] != into[k].ptr())) into[k] = best[k];
+    }
+
+    static void FindHands() {
+        Nearest(controllers, [](GlobalNamespace::VRController* one) {
+            auto const node = one->get_node();
+            return node == UnityEngine::XR::XRNode::LeftHand ? 0 : node == UnityEngine::XR::XRNode::RightHand ? 1 : -1;
+        });
+    }
+
+    /// The things of the game that say where the player is, found again twice a second, since in multiplayer other players have them too
     static void LookAround() {
-        if (!player) player = UnityEngine::Object::FindObjectOfType<GlobalNamespace::PlayerTransforms*>();
+        FindPlayer();
         if (settings.replays && !replayFigure) replayFigure = UnityEngine::GameObject::Find("ReplayCustomAvatar").unsafe_ptr();
         if (!settings.Human() || !rig->body->figure) return;
-        if (!sabers[0] || !sabers[1]) for (auto saber : UnityEngine::Object::FindObjectsOfType<GlobalNamespace::Saber*>()) {
-            if (!saber) continue;
-            sabers[saber->get_saberType() == GlobalNamespace::SaberType::SaberA ? 0 : 1] = saber;
-        }
+        Nearest(sabers, [](GlobalNamespace::Saber* one) { return one->get_saberType() == GlobalNamespace::SaberType::SaberA ? 0 : 1; });
         FindHands();
     }
 
@@ -595,7 +635,8 @@ namespace AvatarExtender {
     /// The player's arms, measured with the controllers. Nothing but the settings changes by it.
     static void Calibrating(float seconds) {
         if (!calibration) return;
-        FindHands();
+        // Every frame while it measures, so only when a hand is missing
+        if (!controllers[0] || !controllers[1] || !controllers[0]->get_isActiveAndEnabled() || !controllers[1]->get_isActiveAndEnabled()) FindHands();
         auto camera = UnityEngine::Camera::get_main();
         std::optional<Vec> hands[2];
         for (int k = 0; k < 2; k++) if (camera && controllers[k] && controllers[k]->get_isActiveAndEnabled()) hands[k] = From(controllers[k]->get_transform()->get_position());

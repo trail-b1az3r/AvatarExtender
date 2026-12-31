@@ -26,8 +26,8 @@ static void Split(Figure& figure) {
     }
 }
 
-/// What the other mod does
-struct Other { bool animator = true, resets = false; };
+/// What the other mod does, and whether other players are there, as in multiplayer
+struct Other { bool animator = true, resets = false, others = false; };
 
 static void Try(std::string const& what, std::shared_ptr<Physics const> physics, Other other) {
     using namespace UnityEngine;
@@ -47,11 +47,20 @@ static void Try(std::string const& what, std::shared_ptr<Physics const> physics,
     object->place = root;
     static constexpr int unity[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 54, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
     if (other.animator) { auto* animator = new Animator; for (int i = 0; i < HumanCount; i++) if (figure.bones[i] >= 0) animator->bones[unity[i]] = bones[figure.bones[i]]; object->parts.push_back(animator); }
+    // In multiplayer every player has transforms and sabers of their own. Another player's are found first here, and their sabers last
+    Transform* far = nullptr;
+    if (other.others) {
+        far = new Transform("Other player"); far->at = {3, 1.7f, 2};
+        auto* theirs = new GlobalNamespace::PlayerTransforms; theirs->_headTransform = far; theirs->_originParentTransform = new Transform("Their origin");
+    }
     auto* head = new Transform("Camera"); head->at = {0, 1.6f, 0};
     auto* camera = new Camera; camera->place = head; Camera::main = camera;
     auto* transforms = new GlobalNamespace::PlayerTransforms; transforms->_headTransform = head; transforms->_originParentTransform = new Transform("Origin");
     Transform* hands[2];
     for (int k = 0; k < 2; k++) { auto* saber = new GlobalNamespace::Saber; saber->type = GlobalNamespace::SaberType(k); saber->place = hands[k] = new Transform("Saber"); hands[k]->at = {k ? .2f : -.2f, 1.25f, .15f}; }
+    if (far) for (int k = 0; k < 2; k++) { auto* saber = new GlobalNamespace::Saber; saber->type = GlobalNamespace::SaberType(k); saber->place = new Transform("Their saber"); saber->place->at = far->at + Vec{k ? .2f : -.2f, -.35f, .15f}; }
+    // The avatar's eyes stay at the player's own
+    auto atEyes = [&] { return Length(root->Out({0, figure.eyes, 0}) - head->at) < .01f; };
 
     std::vector<Transform> start;
     for (auto* bone : bones) start.push_back(*bone);
@@ -78,6 +87,7 @@ static void Try(std::string const& what, std::shared_ptr<Physics const> physics,
     CHECK(rig && rig->body);
     if (!rig || !rig->body) return;
     frames(5);
+    CHECK(atEyes());
     for (int const i : figure.bones) if (i >= 0) if (Length(bones[i]->at - start[i].at) > 1e-5f || std::abs(bones[i]->size.x - start[i].size.x) > 1e-5f) { CHECK(!"left alone while both are off"); break; }
     float const hips = bone(Hips)->Size() / root->Size(), headOwn = bone(Head)->Size() / root->Size();
 
@@ -111,6 +121,7 @@ static void Try(std::string const& what, std::shared_ptr<Physics const> physics,
     settings.hands = true;
     for (int k = 0; k < 2; k++) hands[k]->at = {k ? .3f : -.3f, 1.3f, .6f};
     frames(60);
+    CHECK(atEyes());
     // Around the middle of the handle, as far from it as the wrist is from the hollow of the fist
     for (int k = 0; k < 2; k++) { auto const& held = figure.arms[k]; CHECK(std::abs(Length(bone(LeftHand + k)->Out({}) - hands[k]->Out(held.middle * root->Size())) - Length(held.grip - held.middle) * root->Size()) < .003f); }
 
@@ -121,8 +132,8 @@ static void Try(std::string const& what, std::shared_ptr<Physics const> physics,
 
 int main(int count, char** given) {
     dataDir = std::filesystem::temp_directory_path() / "avatarextender-test/";
-    for (Other const other : {Other{true, false}, Other{true, true}, Other{false, false}, Other{false, true}}) {
-        std::string const kind = std::string(other.animator ? ", with" : ", without") + " an animator" + (other.resets ? ", its size set again each frame" : "");
+    for (Other const other : {Other{true, false}, Other{true, true}, Other{false, false}, Other{false, true}, Other{true, false, true}, Other{false, true, true}}) {
+        std::string const kind = std::string(other.animator ? ", with" : ", without") + " an animator" + (other.resets ? ", its size set again each frame" : "") + (other.others ? ", in multiplayer" : "");
         for (bool const split : {false, true}) {
             std::string const what = (split ? "drawn with more bones" : "drawn") + kind;
             auto physics = std::make_shared<Physics>();
